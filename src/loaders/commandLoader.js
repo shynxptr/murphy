@@ -1,6 +1,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
+const DISABLED_MODULE_DIRS = new Set(["levels"]);
+
 function getJavaScriptFiles(directory) {
   const entries = fs.readdirSync(directory, { withFileTypes: true });
 
@@ -8,6 +10,9 @@ function getJavaScriptFiles(directory) {
     const entryPath = path.join(directory, entry.name);
 
     if (entry.isDirectory()) {
+      if (DISABLED_MODULE_DIRS.has(entry.name)) {
+        return [];
+      }
       return getJavaScriptFiles(entryPath);
     }
 

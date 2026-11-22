@@ -22,7 +22,6 @@ const {
 } = require("../modules/afk/afkSystem");
 const { awardTrackedChatCoins } = require("../modules/shop/shopSystem");
 const { touchPrivateRoomActivity } = require("../modules/private-rooms/privateRoomSystem");
-const { awardTrackedChatXp } = require("../modules/levels/levelSystem");
 const { handleAutoThreadMessage } = require("../modules/autothread/autoThreadSystem");
 const { handleSocialWebhookBridgeMessage } = require("../modules/social-alerts/socialAlertSystem");
 
@@ -45,13 +44,17 @@ module.exports = {
       return;
     }
 
-    // Track chat message untuk SEMUA pesan non-bot (bukan hanya satu channel).
-    // Dilakukan di awal supaya tidak ter-bypass oleh early-return handler lain.
-    const trackedChat = await trackChatMessage(message, client);
-    if (trackedChat) {
-      await awardTrackedChatCoins(message, client);
-      await awardTrackedChatXp(message, client);
-    }
+    // Track chat message di background (non-blocking) supaya command tidak ikut telat respon.
+    trackChatMessage(message, client)
+      .then((trackedChat) => {
+        if (trackedChat) {
+          return awardTrackedChatCoins(message, client);
+        }
+        return null;
+      })
+      .catch((error) => {
+        console.error("Failed to track chat message/coins:", error);
+      });
 
     const questionAfkContext = parseQuestionAfkCommand(message.content);
 

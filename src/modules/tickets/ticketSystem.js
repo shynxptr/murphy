@@ -580,16 +580,6 @@ async function handleTicketApproveButton(interaction, client) {
     return;
   }
 
-  const targetMember = await interaction.guild.members.fetch(ownerId).catch(() => null);
-
-  if (!targetMember) {
-    await interaction.reply({
-      content: "Member tiket tidak ditemukan di server.",
-      ephemeral: true
-    });
-    return;
-  }
-
   const settings = getEffectiveGuildSettings(interaction.guildId, client);
   const girlRoleId = settings.tickets?.verifGirlRoleId || VERIF_GIRL_ROLE_ID;
   const unverifiedRoleId = settings.tickets?.verifUnverifiedRoleId || VERIF_UNVERIFIED_ROLE_ID;
@@ -600,11 +590,22 @@ async function handleTicketApproveButton(interaction, client) {
     await interaction.reply({
       content: `Role Girl (<@&${girlRoleId}>) tidak ditemukan di server. Hubungi admin.`,
       ephemeral: true
-    });
+    }).catch(() => null);
     return;
   }
 
   await interaction.deferUpdate().catch(() => null);
+
+  const targetMember = interaction.guild.members.cache.get(ownerId)
+    || await interaction.guild.members.fetch(ownerId).catch(() => null);
+
+  if (!targetMember) {
+    await interaction.followUp({
+      content: "Member tiket tidak ditemukan di server.",
+      ephemeral: true
+    }).catch(() => null);
+    return;
+  }
 
   try {
     await targetMember.roles.add(girlRole);

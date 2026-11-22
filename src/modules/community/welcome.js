@@ -89,15 +89,33 @@ function buildWelcomeEmbed(member, client) {
 
 async function sendWelcomeMessage(member, client, channelOverride = null) {
   const { welcome } = getEffectiveGuildSettings(member.guild.id, client);
-  const targetChannel = channelOverride || await member.guild.channels.fetch(welcome.channelId).catch(() => null);
+
+  if (!channelOverride && !welcome.channelId) {
+    return false;
+  }
+
+  const targetChannel = channelOverride
+    || member.guild.channels.cache.get(welcome.channelId)
+    || await member.guild.channels.fetch(welcome.channelId).catch(() => null);
 
   if (!targetChannel || targetChannel.type !== ChannelType.GuildText) {
     return false;
   }
 
-  const welcomeCard = await createWelcomeCard(member, welcome.accentColor);
-  const embeds = [buildWelcomeEmbed(member, client)];
-  const files = [welcomeCard];
+  let welcomeCard = null;
+  try {
+    welcomeCard = await createWelcomeCard(member, welcome.accentColor);
+  } catch (error) {
+    console.error(`[Welcome] Failed to generate welcome card for ${member.id}:`, error);
+  }
+
+  const baseEmbed = buildWelcomeEmbed(member, client);
+  if (!welcomeCard) {
+    baseEmbed.setImage(null);
+  }
+
+  const embeds = [baseEmbed];
+  const files = welcomeCard ? [welcomeCard] : [];
 
   const gifPath = path.join(__dirname, "..", "..", "..", "assets", "bannergif.gif");
   if (fs.existsSync(gifPath)) {
@@ -110,10 +128,27 @@ async function sendWelcomeMessage(member, client, channelOverride = null) {
     files.push(gifAttachment);
   }
 
-  await targetChannel.send({
-    embeds,
-    files
-  });
+  try {
+    await targetChannel.send({
+      embeds,
+      files
+    });
+  } catch (error) {
+    console.error(`[Welcome] Failed to send full welcome message for ${member.id}, retrying fallback:`, error);
+    const fallbackEmbed = buildWelcomeEmbed(member, client);
+    if (welcomeCard) {
+      await targetChannel.send({
+        embeds: [fallbackEmbed],
+        files: [welcomeCard]
+      }).catch(async () => {
+        fallbackEmbed.setImage(null);
+        await targetChannel.send({ embeds: [fallbackEmbed] });
+      });
+    } else {
+      fallbackEmbed.setImage(null);
+      await targetChannel.send({ embeds: [fallbackEmbed] });
+    }
+  }
 
   return true;
 }
@@ -125,7 +160,8 @@ async function sendPublicWelcomeMessage(member, client) {
     return false;
   }
 
-  const targetChannel = await member.guild.channels.fetch(welcome.publicChannelId).catch(() => null);
+  const targetChannel = member.guild.channels.cache.get(welcome.publicChannelId)
+    || await member.guild.channels.fetch(welcome.publicChannelId).catch(() => null);
 
   if (!targetChannel || targetChannel.type !== ChannelType.GuildText) {
     return false;

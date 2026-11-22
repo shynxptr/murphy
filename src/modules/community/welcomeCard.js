@@ -276,5 +276,6 @@ async function createWelcomeCard(member, accentColor) {
 }
 
 module.exports = {
-  createWelcomeCard
+  createWelcomeCard,
+  warmupWelcomeCardBackground: getBackground
 };

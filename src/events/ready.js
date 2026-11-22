@@ -9,11 +9,12 @@ const { bootstrapTempVoiceRooms } = require("../modules/temp-voice/tempVoiceSyst
 const { startCustomRoleScheduler } = require("../modules/custom-roles/customRoleSystem");
 const { startShopEconomyScheduler } = require("../modules/shop/shopSystem");
 const { startPrivateRoomScheduler } = require("../modules/private-rooms/privateRoomSystem");
-const { reconcileLevelState, startLevelProgressionScheduler } = require("../modules/levels/levelSystem");
+// Level system disabled (handled by separate level bot)
 const { initInviteTracker } = require("../modules/invites/inviteTracker");
 const { startVoiceAutoRoleScheduler } = require("../modules/voice-roles/voiceAutoRoleSystem");
 const { startStaffDutyScheduler } = require("../modules/staff-duty/scheduler");
 const { startSocialAlertScheduler } = require("../modules/social-alerts/socialAlertSystem");
+const { warmupWelcomeCardBackground } = require("../modules/community/welcomeCard");
 
 module.exports = {
   name: "clientReady",
@@ -63,8 +64,9 @@ module.exports = {
       console.error("Failed to bootstrap temp voice rooms:", error);
     });
 
-    await reconcileLevelState(client).catch((error) => {
-      console.error("Failed to reconcile level state:", error);
+    // Pre-warm welcome card background so first member join doesn't stall decoding the 9MB PNG
+    warmupWelcomeCardBackground().catch((error) => {
+      console.error("Failed to warmup welcome card background:", error);
     });
 
     startStreakTopBoardScheduler(client);
@@ -72,7 +74,6 @@ module.exports = {
     startCustomRoleScheduler(client);
     startShopEconomyScheduler(client);
     startPrivateRoomScheduler(client);
-    startLevelProgressionScheduler(client);
     startVoiceAutoRoleScheduler(client);
     startStaffDutyScheduler(client);
     startSocialAlertScheduler(client);

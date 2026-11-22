@@ -1,4 +1,4 @@
-const { Client, Collection, GatewayIntentBits, Partials } = require("discord.js");
+const { Client, Collection, GatewayIntentBits, Options, Partials } = require("discord.js");
 const { config } = require("../config");
 
 function createBotClient() {
@@ -11,7 +11,14 @@ function createBotClient() {
       GatewayIntentBits.GuildInvites,
       GatewayIntentBits.MessageContent
     ],
-    partials: [Partials.Channel, Partials.Message]
+    partials: [Partials.Channel, Partials.Message],
+    sweepers: {
+      ...Options.DefaultSweeperSettings,
+      messages: {
+        interval: 1800,
+        lifetime: 3600
+      }
+    }
   });
 
   client.commands = new Collection();

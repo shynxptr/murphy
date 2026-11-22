@@ -4,6 +4,10 @@ const path = require("node:path");
 const dataDirectory = path.join(__dirname, "..", "..", "data");
 const dataFile = path.join(dataDirectory, "leaderboards.json");
 
+let cachedStore = null;
+let flushTimer = null;
+let isDirty = false;
+
 function ensureStore() {
   if (!fs.existsSync(dataDirectory)) {
     fs.mkdirSync(dataDirectory, { recursive: true });
@@ -24,13 +28,17 @@ function ensureStore() {
 }
 
 function readStore() {
+  if (cachedStore) {
+    return cachedStore;
+  }
+
   ensureStore();
 
   try {
     const raw = fs.readFileSync(dataFile, "utf8");
     const parsed = JSON.parse(raw || "{}");
 
-    return {
+    cachedStore = {
       chat: parsed.chat || {},
       chatByChannel: parsed.chatByChannel || {},
       voiceTotals: parsed.voiceTotals || {},
@@ -40,9 +48,10 @@ function readStore() {
       voicePairSessions: parsed.voicePairSessions || {},
       donators: parsed.donators || {}
     };
+    return cachedStore;
   } catch (error) {
     console.error("Failed to read leaderboard store:", error);
-    return {
+    cachedStore = {
       chat: {},
       chatByChannel: {},
       voiceTotals: {},
@@ -52,13 +61,54 @@ function readStore() {
       voicePairSessions: {},
       donators: {}
     };
+    return cachedStore;
+  }
+}
+
+function flushStoreSync() {
+  if (!isDirty || !cachedStore) {
+    return;
+  }
+
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+
+  isDirty = false;
+  try {
+    ensureStore();
+    fs.writeFileSync(dataFile, `${JSON.stringify(cachedStore, null, 2)}\n`, "utf8");
+  } catch (error) {
+    console.error("Failed to flush leaderboard store:", error);
   }
 }
 
 function writeStore(store) {
-  ensureStore();
-  fs.writeFileSync(dataFile, `${JSON.stringify(store, null, 2)}\n`, "utf8");
+  cachedStore = store;
+  isDirty = true;
+
+  if (flushTimer) {
+    return;
+  }
+
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    if (!isDirty || !cachedStore) {
+      return;
+    }
+
+    isDirty = false;
+    const payload = `${JSON.stringify(cachedStore, null, 2)}\n`;
+    fs.promises.writeFile(dataFile, payload, "utf8").catch((error) => {
+      console.error("Failed to write leaderboard store:", error);
+      isDirty = true;
+    });
+  }, 2000);
 }
+
+process.once("beforeExit", flushStoreSync);
+process.on("exit", flushStoreSync);
 
 function buildUserKey(guildId, userId) {
   return `${guildId}:${userId}`;

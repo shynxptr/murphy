@@ -366,95 +366,90 @@ module.exports = {
     }
 
     if (interaction.customId === NAME_REQUEST_MODAL_ID) {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => null);
       const result = await submitNameRequest(interaction, client);
 
       if (!result.ok) {
-        await interaction.reply({
-          content: result.reason,
-          ephemeral: true
-        });
+        await interaction.editReply({
+          content: result.reason
+        }).catch(() => null);
         return;
       }
 
-      await interaction.reply({
+      await interaction.editReply({
         content: result.direct
           ? `Nama kamu berhasil diganti langsung lewat benefit level sebagai #${result.id}.`
-          : `Request name berhasil dikirim sebagai #${result.id}.`,
-        ephemeral: true
-      });
+          : `Request name berhasil dikirim sebagai #${result.id}.`
+      }).catch(() => null);
       return;
     }
 
     if (interaction.customId === STAFF_RECRUITMENT_MODAL_ID) {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => null);
       const result = await submitStaffRecruitment(interaction, client);
 
       if (!result.ok) {
-        await interaction.reply({
-          content: result.reason,
-          ephemeral: true
-        });
+        await interaction.editReply({
+          content: result.reason
+        }).catch(() => null);
         return;
       }
 
-      await interaction.reply({
-        content: "Form recruitment staff berhasil dikirim. Terima kasih sudah mendaftar.",
-        ephemeral: true
-      });
+      await interaction.editReply({
+        content: "Form recruitment staff berhasil dikirim. Terima kasih sudah mendaftar."
+      }).catch(() => null);
       return;
     }
 
     if (interaction.customId === CONFESSION_NEW_MODAL_ID) {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => null);
       const result = await publishNewConfession(interaction, client);
 
       if (!result.ok) {
-        await interaction.reply({
-          content: result.reason,
-          ephemeral: true
-        });
+        await interaction.editReply({
+          content: result.reason
+        }).catch(() => null);
         return;
       }
 
-      await interaction.reply({
-        content: `Confession berhasil dikirim sebagai #${result.id}.`,
-        ephemeral: true
-      });
+      await interaction.editReply({
+        content: `Confession berhasil dikirim sebagai #${result.id}.`
+      }).catch(() => null);
       return;
     }
 
     if (interaction.customId === QUOTE_CREATE_MODAL_ID) {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => null);
       const result = await publishQuoteFromInteraction(interaction);
 
       if (!result.ok) {
-        await interaction.reply({
-          content: result.reason,
-          ephemeral: true
-        });
+        await interaction.editReply({
+          content: result.reason
+        }).catch(() => null);
         return;
       }
 
-      await interaction.reply({
-        content: "Quote berhasil dikirim.",
-        ephemeral: true
-      });
+      await interaction.editReply({
+        content: "Quote berhasil dikirim."
+      }).catch(() => null);
       return;
     }
 
     if (interaction.customId.startsWith(CONFESSION_REPLY_MODAL_PREFIX)) {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => null);
       const confessionId = interaction.customId.slice(CONFESSION_REPLY_MODAL_PREFIX.length);
       const result = await publishConfessionReply(interaction, client, confessionId);
 
       if (!result.ok) {
-        await interaction.reply({
-          content: result.reason,
-          ephemeral: true
-        });
+        await interaction.editReply({
+          content: result.reason
+        }).catch(() => null);
         return;
       }
 
-      await interaction.reply({
-        content: `Balasan anonim berhasil dikirim ke thread confession #${result.parentId}.`,
-        ephemeral: true
-      });
+      await interaction.editReply({
+        content: `Balasan anonim berhasil dikirim ke thread confession #${result.parentId}.`
+      }).catch(() => null);
     }
   }
 };

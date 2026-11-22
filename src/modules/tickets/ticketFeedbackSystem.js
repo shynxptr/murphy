@@ -4,6 +4,7 @@ const {
   ButtonStyle,
   ChannelType,
   EmbedBuilder,
+  MessageFlags,
   ModalBuilder,
   TextInputBuilder,
   TextInputStyle
@@ -190,11 +191,14 @@ async function handleTicketFeedbackButton(interaction) {
     return true;
   }
 
-  await interaction.showModal(buildFeedbackModal(rating)).catch(async () => {
-    await interaction.reply({
-      content: "Gagal membuka form feedback. Coba lagi ya.",
-      ephemeral: true
-    }).catch(() => null);
+  await interaction.showModal(buildFeedbackModal(rating)).catch(async (error) => {
+    console.error("[TicketFeedback] Failed to show feedback modal:", error);
+    if (!interaction.replied && !interaction.deferred) {
+      await interaction.reply({
+        content: "Gagal membuka form feedback. Coba lagi ya.",
+        flags: MessageFlags.Ephemeral
+      }).catch(() => null);
+    }
   });
   return true;
 }
@@ -204,20 +208,20 @@ async function handleTicketFeedbackModalSubmit(interaction, client) {
     return false;
   }
 
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => null);
+
   const ownerId = getTicketOwnerId(interaction.channel);
 
   if (!ownerId) {
-    await interaction.reply({
-      content: "Form feedback ini hanya bisa dipakai di ticket yang valid.",
-      ephemeral: true
+    await interaction.editReply({
+      content: "Form feedback ini hanya bisa dipakai di ticket yang valid."
     }).catch(() => null);
     return true;
   }
 
   if (interaction.user.id !== ownerId) {
-    await interaction.reply({
-      content: "Hanya pemilik ticket yang bisa mengirim feedback pelayanan.",
-      ephemeral: true
+    await interaction.editReply({
+      content: "Hanya pemilik ticket yang bisa mengirim feedback pelayanan."
     }).catch(() => null);
     return true;
   }
@@ -225,9 +229,8 @@ async function handleTicketFeedbackModalSubmit(interaction, client) {
   const rating = Number.parseInt(interaction.customId.slice(TICKET_FEEDBACK_MODAL_PREFIX.length), 10);
 
   if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-    await interaction.reply({
-      content: "Rating tidak valid.",
-      ephemeral: true
+    await interaction.editReply({
+      content: "Rating tidak valid."
     }).catch(() => null);
     return true;
   }
@@ -236,9 +239,8 @@ async function handleTicketFeedbackModalSubmit(interaction, client) {
   const feedbackText = interaction.fields.getTextInputValue("feedback_text")?.trim() || "";
 
   if (!staffName) {
-    await interaction.reply({
-      content: "Nama staff/admin yang dinilai tidak boleh kosong.",
-      ephemeral: true
+    await interaction.editReply({
+      content: "Nama staff/admin yang dinilai tidak boleh kosong."
     }).catch(() => null);
     return true;
   }
@@ -246,38 +248,35 @@ async function handleTicketFeedbackModalSubmit(interaction, client) {
   const feedbackChannel = await resolveFeedbackChannel(interaction.guild, client);
 
   if (!feedbackChannel) {
-    await interaction.reply({
-      content: "Channel feedback ticket belum diatur atau tidak valid.",
-      ephemeral: true
+    await interaction.editReply({
+      content: "Channel feedback ticket belum diatur atau tidak valid."
     }).catch(() => null);
     return true;
   }
 
   const ticketType = getTicketType(getTicketTypeKey(interaction.channel));
 
-  await feedbackChannel.send({
-    embeds: [buildFeedbackResultEmbed({
-      guild: interaction.guild,
-      author: interaction.user,
-      ticketType,
-      staffName,
-      rating,
-      feedback: feedbackText
-    })]
-  }).catch(async () => {
-    await interaction.reply({
-      content: "Gagal mengirim feedback ke channel publik. Cek permission bot di channel feedback.",
-      ephemeral: true
+  try {
+    await feedbackChannel.send({
+      embeds: [buildFeedbackResultEmbed({
+        guild: interaction.guild,
+        author: interaction.user,
+        ticketType,
+        staffName,
+        rating,
+        feedback: feedbackText
+      })]
+    });
+  } catch (error) {
+    console.error("[TicketFeedback] Failed to send feedback embed:", error);
+    await interaction.editReply({
+      content: "Gagal mengirim feedback ke channel publik. Cek permission bot di channel feedback."
     }).catch(() => null);
-  });
-
-  if (interaction.replied || interaction.deferred) {
     return true;
   }
 
-  await interaction.reply({
-    content: "Terima kasih, feedback kamu berhasil dikirim.",
-    ephemeral: true
+  await interaction.editReply({
+    content: "Terima kasih, feedback kamu berhasil dikirim."
   }).catch(() => null);
   return true;
 }
