@@ -18,17 +18,23 @@ function createDefaultGuildMvp(guildId) {
   return {
     guildId,
     seasonNumber: 1,
+    monthInSeason: 1,
+    periodKey: "2026-12-07",
     seasonKey: "2026-12-07",
     seasonStartedAt: "2026-12-07T00:00:00+07:00",
     boardChannelId: "",
     boardMessageId: "",
     announceChannelId: "",
     mvpRoleId: "",
+    grandMvpRoleId: "",
     currentMvpUserId: "",
+    currentGrandMvpUserId: "",
     excludedRoleIds: [],
     excludedUserIds: [],
     entries: {},
-    hallOfFame: []
+    seasonEntries: {},
+    hallOfFame: [],
+    seasonHallOfFame: []
   };
 }
 
@@ -121,8 +127,12 @@ function getGuildMvpState(guildId) {
         ? store.guilds[guildId].excludedUserIds
         : [],
       entries: store.guilds[guildId].entries || {},
+      seasonEntries: store.guilds[guildId].seasonEntries || {},
       hallOfFame: Array.isArray(store.guilds[guildId].hallOfFame)
         ? store.guilds[guildId].hallOfFame
+        : [],
+      seasonHallOfFame: Array.isArray(store.guilds[guildId].seasonHallOfFame)
+        ? store.guilds[guildId].seasonHallOfFame
         : []
     };
   }
@@ -180,13 +190,51 @@ function listMvpEntries(guildId) {
   return Object.values(state.entries || {});
 }
 
+function getSeasonMvpEntry(guildId, userId) {
+  const state = getGuildMvpState(guildId);
+  return state.seasonEntries[userId] || null;
+}
+
+function updateSeasonMvpEntry(guildId, userId, updater) {
+  const state = getGuildMvpState(guildId);
+  const current = state.seasonEntries[userId] || {
+    userId,
+    chatPoints: 0,
+    chatMessages: 0,
+    voicePoints: 0,
+    voiceMinutes: 0,
+    streakPoints: 0,
+    streakDays: 0,
+    bonusPoints: 0,
+    updatedAt: new Date().toISOString()
+  };
+
+  const next = updater(current) || current;
+  state.seasonEntries[userId] = {
+    ...current,
+    ...next,
+    userId,
+    updatedAt: new Date().toISOString()
+  };
+  scheduleWrite();
+  return state.seasonEntries[userId];
+}
+
+function listSeasonMvpEntries(guildId) {
+  const state = getGuildMvpState(guildId);
+  return Object.values(state.seasonEntries || {});
+}
+
 module.exports = {
   createDefaultGuildMvp,
   flushStoreSync,
   getGuildMvpState,
   getMvpEntry,
+  getSeasonMvpEntry,
   listMvpEntries,
+  listSeasonMvpEntries,
   updateGuildMvpState,
-  updateMvpEntry
+  updateMvpEntry,
+  updateSeasonMvpEntry
 };
 

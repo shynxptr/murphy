@@ -183,9 +183,15 @@ function formatVoiceHours(voiceMinutes) {
 async function createMvpLeaderboardCard({
   entries = [],
   seasonNumber = 1,
+  monthInSeason = 1,
   seasonRangeLabel = "7 Des – 7 Jan",
-  footerLeft = "Reset otomatis tiap tgl 7 (00:00 WIB)  •  Gunakan /mvp untuk cek detail poinmu",
-  isPreSeason = false
+  subtitle = "Best Member of The Month",
+  footerLeft = "Reset bulanan tiap periode  •  Gunakan /mvp untuk cek detail poinmu",
+  footerRight = "",
+  isPreSeason = false,
+  isOffSeason = false,
+  nextSeasonStartLabel = "",
+  isSeasonMode = false
 } = {}) {
   const W = 900;
   const listCount = Math.max(0, Math.min(7, entries.length - 3));
@@ -257,7 +263,7 @@ async function createMvpLeaderboardCard({
 
   ctx.fillStyle = "rgba(241, 248, 255, 0.94)";
   ctx.font = `600 18px "${FONT_SEMIBOLD}"`;
-  ctx.fillText("Best Member of The Month", W / 2, 154);
+  ctx.fillText(subtitle, W / 2, 154);
 
   // Load avatars concurrently
   const top10 = entries.slice(0, 10);
@@ -280,7 +286,11 @@ async function createMvpLeaderboardCard({
     ctx.font = `bold 24px "${FONT_BOLD}"`;
     ctx.textAlign = "center";
     ctx.fillText(
-      isPreSeason ? "Season 1 Dimulai 7 Desember!" : "Belum Ada Data MVP Bulan Ini",
+      isPreSeason
+        ? "Season 1 Dimulai 7 Desember!"
+        : isOffSeason
+          ? `Off-Season (Jeda 2 Minggu) • Season ${seasonNumber} Segera Mulai!`
+          : "Belum Ada Data MVP Bulan Ini",
       W / 2,
       boxY + 95
     );
@@ -290,7 +300,9 @@ async function createMvpLeaderboardCard({
     ctx.fillText(
       isPreSeason
         ? "Kumpulkan poin dari Chat, Voice aktif, dan Streak harian."
-        : "Mulai aktif chat, voice, dan streak untuk masuk klasemen MVP!",
+        : isOffSeason
+          ? `Season ${seasonNumber} resmi dibuka pada ${nextSeasonStartLabel || "segera"} (00:00 WIB).`
+          : "Mulai aktif chat, voice, dan streak untuk masuk klasemen MVP!",
       W / 2,
       boxY + 135
     );
@@ -493,7 +505,12 @@ async function createMvpLeaderboardCard({
 
   ctx.textAlign = "right";
   ctx.fillStyle = "rgba(186, 230, 253, 0.92)";
-  ctx.fillText(`Season ${seasonNumber} • ${seasonRangeLabel}`, footX + footW - 18, footY + footH / 2 + 1);
+  const rightLabel = footerRight || (
+    isSeasonMode
+      ? `Grand MVP • Season ${seasonNumber} (${seasonRangeLabel})`
+      : `S${seasonNumber} • Month ${monthInSeason} (${seasonRangeLabel})`
+  );
+  ctx.fillText(rightLabel, footX + footW - 18, footY + footH / 2 + 1);
 
   const buffer = await canvas.encode("jpeg", 90);
   return new AttachmentBuilder(buffer, {

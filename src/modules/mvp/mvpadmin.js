@@ -51,9 +51,17 @@ const slashData = new SlashCommandBuilder()
   .addSubcommand((sub) =>
     sub
       .setName("set-role")
-      .setDescription("Set role @MVP yang otomatis diberikan ke pemenang #1")
+      .setDescription("Set role @MVP bulanan yang otomatis diberikan ke pemenang #1 tiap bulan")
       .addRoleOption((opt) =>
-        opt.setName("role").setDescription("Role MVP").setRequired(true)
+        opt.setName("role").setDescription("Role MVP Bulanan").setRequired(true)
+      )
+  )
+  .addSubcommand((sub) =>
+    sub
+      .setName("set-grand-role")
+      .setDescription("Set role @Grand MVP yang diberikan di akhir Season (tiap 3 bulan)")
+      .addRoleOption((opt) =>
+        opt.setName("role").setDescription("Role Grand MVP").setRequired(true)
       )
   )
   .addSubcommand((sub) =>
@@ -126,12 +134,12 @@ module.exports = {
         .setAuthor({ name: "Murphy. | path of our own." })
         .setTitle("MVP System Status")
         .addFields(
-          { name: "Season Aktif", value: `Season **${state.seasonNumber || 1}** (${window.rangeLabel})`, inline: true },
-          { name: "Status Periode", value: window.isPreSeason ? "Pre-season (mulai 7 Des)" : "Berjalan", inline: true },
-          { name: "MVP Saat Ini", value: state.currentMvpUserId ? `<@${state.currentMvpUserId}>` : "`Belum ada`", inline: true },
+          { name: "Season & Bulan", value: `Season **${state.seasonNumber || 1}** • Month **${state.monthInSeason || 1}/3**\n(${window.monthRangeLabel} | Season: ${window.seasonRangeLabel})`, inline: true },
+          { name: "Status Periode", value: window.isPreSeason ? "Pre-season (mulai 7 Des)" : window.isOffSeason ? `Off-Season (jeda 2 minggu → S${window.seasonNumber} tgl ${window.nextSeasonStartLabel})` : "Berjalan", inline: true },
+          { name: "MVP / Grand MVP", value: `Bulanan: ${state.currentMvpUserId ? `<@${state.currentMvpUserId}>` : "`-`"}\nGrand: ${state.currentGrandMvpUserId ? `<@${state.currentGrandMvpUserId}>` : "`-`"}`, inline: true },
           { name: "Channel Board", value: state.boardChannelId ? `<#${state.boardChannelId}>` : "`Belum diset`", inline: true },
           { name: "Channel Announce", value: state.announceChannelId ? `<#${state.announceChannelId}>` : "`Ikut Channel Board`", inline: true },
-          { name: "Role @MVP", value: state.mvpRoleId ? `<@&${state.mvpRoleId}>` : "`Belum diset`", inline: true },
+          { name: "Role Hadiah", value: `MVP: ${state.mvpRoleId ? `<@&${state.mvpRoleId}>` : "`-`"}\nGrand: ${state.grandMvpRoleId ? `<@&${state.grandMvpRoleId}>` : "`-`"}`, inline: true },
           { name: "Excluded Staff Roles", value: excludedRolesText, inline: false }
         )
         .setFooter({ text: "Reset otomatis tiap tanggal 7 (00:00 WIB) • Khusus Member" })
@@ -174,7 +182,17 @@ module.exports = {
         ...cur,
         mvpRoleId: role.id
       }));
-      await interaction.editReply(`Role hadiah MVP diset ke ${role}. Pastikan posisi role bot berada di atas role ini.`);
+      await interaction.editReply(`Role hadiah MVP bulanan diset ke ${role}. Pastikan posisi role bot berada di atas role ini.`);
+      return;
+    }
+
+    if (sub === "set-grand-role") {
+      const role = interaction.options.getRole("role", true);
+      updateGuildMvpState(interaction.guildId, (cur) => ({
+        ...cur,
+        grandMvpRoleId: role.id
+      }));
+      await interaction.editReply(`Role hadiah **Grand MVP** (akhir season 3 bulan) diset ke ${role}. Pastikan posisi role bot berada di atas role ini.`);
       return;
     }
 
@@ -243,14 +261,19 @@ module.exports = {
 
     if (sub === "finalize") {
       const result = await finalizeMvpSeasonForGuild(interaction.guild, client);
-      if (!result.winner) {
-        await interaction.editReply(`Season ${result.closedSeasonNumber} ditutup tanpa pemenang (belum ada poin tercatat). Season ${result.closedSeasonNumber + 1} dimulai!`);
-        return;
+      const summary = [
+        result.winner
+          ? `MVP **S${result.closedSeasonNumber} Month ${result.closedMonthInSeason}**: <@${result.winner.userId}> (**${result.winner.totalPoints.toLocaleString("id-ID")} PTS**)`
+          : `**S${result.closedSeasonNumber} Month ${result.closedMonthInSeason}** ditutup tanpa pemenang bulanan.`
+      ];
+      if (result.isEndOfSeason) {
+        summary.push(
+          result.grandWinner
+            ? `👑 **Grand MVP Season ${result.closedSeasonNumber}**: <@${result.grandWinner.userId}> (**${result.grandWinner.totalPoints.toLocaleString("id-ID")} PTS**)`
+            : `Season ${result.closedSeasonNumber} selesai tanpa Grand MVP.`
+        );
       }
-
-      await interaction.editReply(
-        `Season ${result.closedSeasonNumber} selesai! Pemenang: <@${result.winner.userId}> (**${result.winner.totalPoints.toLocaleString("id-ID")} PTS**). Season ${result.closedSeasonNumber + 1} resmi dimulai.`
-      );
+      await interaction.editReply(summary.join("\n"));
     }
   }
 };

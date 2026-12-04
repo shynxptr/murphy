@@ -2,15 +2,23 @@ const { ChannelType, EmbedBuilder, PermissionFlagsBits } = require("discord.js")
 const {
   getGuildMvpState,
   getMvpEntry,
+  getSeasonMvpEntry,
   listMvpEntries,
+  listSeasonMvpEntries,
   updateGuildMvpState,
-  updateMvpEntry
+  updateMvpEntry,
+  updateSeasonMvpEntry
 } = require("../../services/mvpStore");
 const { getGuildSettings } = require("../../services/guildConfigService");
 const { createMvpLeaderboardCard, warmupMvpCardBackground } = require("./mvpCard");
 
 const MVP_TIMEZONE = "Asia/Jakarta";
 const SEASON_RESET_DAY = 7;
+const MONTHS_PER_SEASON = 3;
+const OFF_SEASON_DAYS = 14;
+const SEASON_1_START_YEAR = 2026;
+const SEASON_1_START_MONTH = 12;
+const SEASON_1_START_DAY = 7;
 const SEASON_1_START_KEY = "2026-12-07";
 
 // Scoring constants
@@ -68,39 +76,132 @@ function pad2(n) {
   return String(n).padStart(2, "0");
 }
 
+function makeUtcDate(year, month, day) {
+  return new Date(Date.UTC(year, month - 1, day));
+}
+
+function addCalendarMonths(utcDate, deltaMonths) {
+  const y = utcDate.getUTCFullYear();
+  const m = utcDate.getUTCMonth();
+  const d = utcDate.getUTCDate();
+  const targetFirst = new Date(Date.UTC(y, m + deltaMonths, 1));
+  const lastDayOfTarget = new Date(Date.UTC(targetFirst.getUTCFullYear(), targetFirst.getUTCMonth() + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(targetFirst.getUTCFullYear(), targetFirst.getUTCMonth(), Math.min(d, lastDayOfTarget)));
+}
+
+function addCalendarDays(utcDate, deltaDays) {
+  return new Date(utcDate.getTime() + deltaDays * 24 * 60 * 60 * 1000);
+}
+
+function formatUtcDateKey(utcDate) {
+  return `${utcDate.getUTCFullYear()}-${pad2(utcDate.getUTCMonth() + 1)}-${pad2(utcDate.getUTCDate())}`;
+}
+
+function formatShortDateId(utcDate) {
+  return `${utcDate.getUTCDate()} ${SHORT_MONTHS_ID[utcDate.getUTCMonth()]}`;
+}
+
 /**
- * Returns the active season key ("YYYY-MM-07") for the given WIB date.
- * Season runs from day 7 (00:00 WIB) to next month day 7 (00:00 WIB).
+ * Returns the active monthly period, 3-month Season, or 2-week Off-Season window (WIB).
+ * - Season 1 starts 7 Dec 2026 (00:00 WIB), lasts 3 months (Month 1, 2, 3).
+ * - Between every Season, there is a 14-day (2-week) Off-Season break.
+ * - Monthly MVP resets at the end of each month; Grand MVP is crowned at the end of Month 3.
  */
 function computeSeasonWindow(date = new Date()) {
   const wib = getWibDateParts(date);
-  let startYear = wib.year;
-  let startMonth = wib.month;
+  const todayUtc = makeUtcDate(wib.year, wib.month, wib.day);
+  const season1Start = makeUtcDate(SEASON_1_START_YEAR, SEASON_1_START_MONTH, SEASON_1_START_DAY);
 
-  if (wib.day < SEASON_RESET_DAY) {
-    startMonth -= 1;
-    if (startMonth < 1) {
-      startMonth = 12;
-      startYear -= 1;
+  if (todayUtc < season1Start) {
+    return {
+      seasonNumber: 1,
+      monthInSeason: 1,
+      periodKey: SEASON_1_START_KEY,
+      seasonKey: SEASON_1_START_KEY,
+      monthRangeLabel: "7 Des – 7 Jan",
+      seasonRangeLabel: "7 Des – 7 Mar",
+      rangeLabel: "7 Des – 7 Jan",
+      isPreSeason: true,
+      isOffSeason: false,
+      nextSeasonStartLabel: "7 Des",
+      wibDateKey: wib.dateKey
+    };
+  }
+
+  let seasonNumber = 1;
+  let seasonStart = season1Start;
+
+  while (seasonNumber < 200) {
+    const m1End = addCalendarMonths(seasonStart, 1);
+    const m2End = addCalendarMonths(seasonStart, 2);
+    const seasonEnd = addCalendarMonths(seasonStart, MONTHS_PER_SEASON);
+    const nextSeasonStart = addCalendarDays(seasonEnd, OFF_SEASON_DAYS);
+
+    if (todayUtc < seasonEnd) {
+      let monthInSeason = 1;
+      let periodStart = seasonStart;
+      let periodEnd = m1End;
+
+      if (todayUtc >= m2End) {
+        monthInSeason = 3;
+        periodStart = m2End;
+        periodEnd = seasonEnd;
+      } else if (todayUtc >= m1End) {
+        monthInSeason = 2;
+        periodStart = m1End;
+        periodEnd = m2End;
+      }
+
+      const monthRangeLabel = `${formatShortDateId(periodStart)} – ${formatShortDateId(periodEnd)}`;
+      const seasonRangeLabel = `${formatShortDateId(seasonStart)} – ${formatShortDateId(seasonEnd)}`;
+
+      return {
+        seasonNumber,
+        monthInSeason,
+        periodKey: formatUtcDateKey(periodStart),
+        seasonKey: formatUtcDateKey(seasonStart),
+        monthRangeLabel,
+        seasonRangeLabel,
+        rangeLabel: monthRangeLabel,
+        isPreSeason: false,
+        isOffSeason: false,
+        nextSeasonStartLabel: formatShortDateId(nextSeasonStart),
+        wibDateKey: wib.dateKey
+      };
     }
-  }
 
-  let endYear = startYear;
-  let endMonth = startMonth + 1;
-  if (endMonth > 12) {
-    endMonth = 1;
-    endYear += 1;
-  }
+    if (todayUtc < nextSeasonStart) {
+      const offRangeLabel = `${formatShortDateId(seasonEnd)} – ${formatShortDateId(nextSeasonStart)}`;
+      return {
+        seasonNumber: seasonNumber + 1,
+        monthInSeason: 1,
+        periodKey: `off:${formatUtcDateKey(seasonEnd)}`,
+        seasonKey: formatUtcDateKey(nextSeasonStart),
+        monthRangeLabel: offRangeLabel,
+        seasonRangeLabel: offRangeLabel,
+        rangeLabel: offRangeLabel,
+        isPreSeason: false,
+        isOffSeason: true,
+        nextSeasonStartLabel: formatShortDateId(nextSeasonStart),
+        wibDateKey: wib.dateKey
+      };
+    }
 
-  const seasonKey = `${startYear}-${pad2(startMonth)}-${pad2(SEASON_RESET_DAY)}`;
-  const isPreSeason = wib.dateKey < SEASON_1_START_KEY;
-  const effectiveStartMonth = isPreSeason ? 12 : startMonth;
-  const effectiveEndMonth = isPreSeason ? 1 : endMonth;
+    seasonNumber += 1;
+    seasonStart = nextSeasonStart;
+  }
 
   return {
-    seasonKey: isPreSeason ? SEASON_1_START_KEY : seasonKey,
-    rangeLabel: `${SEASON_RESET_DAY} ${SHORT_MONTHS_ID[effectiveStartMonth - 1]} – ${SEASON_RESET_DAY} ${SHORT_MONTHS_ID[effectiveEndMonth - 1]}`,
-    isPreSeason,
+    seasonNumber: 1,
+    monthInSeason: 1,
+    periodKey: SEASON_1_START_KEY,
+    seasonKey: SEASON_1_START_KEY,
+    monthRangeLabel: "7 Des – 7 Jan",
+    seasonRangeLabel: "7 Des – 7 Mar",
+    rangeLabel: "7 Des – 7 Jan",
+    isPreSeason: false,
+    isOffSeason: false,
+    nextSeasonStartLabel: "",
     wibDateKey: wib.dateKey
   };
 }
@@ -180,7 +281,7 @@ async function trackMvpChatMessage(message, client) {
   }
 
   const window = computeSeasonWindow();
-  if (window.isPreSeason) {
+  if (window.isPreSeason || window.isOffSeason) {
     return false;
   }
 
@@ -200,7 +301,7 @@ async function trackMvpChatMessage(message, client) {
     return false;
   }
 
-  let awarded = false;
+  let gainAwarded = 0;
   updateMvpEntry(message.guild.id, message.author.id, (current) => {
     const normalized = resetDailyCountersIfNeeded(current, window.wibDateKey);
     if (normalized.dailyChatPoints >= CHAT_DAILY_CAP) {
@@ -211,7 +312,7 @@ async function trackMvpChatMessage(message, client) {
     }
 
     const gain = Math.min(CHAT_POINTS_PER_MSG, CHAT_DAILY_CAP - normalized.dailyChatPoints);
-    awarded = gain > 0;
+    gainAwarded = gain;
     return {
       ...normalized,
       chatPoints: (normalized.chatPoints || 0) + gain,
@@ -221,7 +322,15 @@ async function trackMvpChatMessage(message, client) {
     };
   });
 
-  return awarded;
+  if (gainAwarded > 0) {
+    updateSeasonMvpEntry(message.guild.id, message.author.id, (current) => ({
+      ...current,
+      chatPoints: (current.chatPoints || 0) + gainAwarded,
+      chatMessages: (current.chatMessages || 0) + 1
+    }));
+  }
+
+  return gainAwarded > 0;
 }
 
 async function trackMvpStreakUsers(guild, userIds = [], client) {
@@ -230,7 +339,7 @@ async function trackMvpStreakUsers(guild, userIds = [], client) {
   }
 
   const window = computeSeasonWindow();
-  if (window.isPreSeason) {
+  if (window.isPreSeason || window.isOffSeason) {
     return;
   }
 
@@ -242,11 +351,13 @@ async function trackMvpStreakUsers(guild, userIds = [], client) {
       continue;
     }
 
+    let streakAwarded = false;
     updateMvpEntry(guild.id, userId, (current) => {
       if (current.lastStreakDate === window.wibDateKey) {
         return current;
       }
 
+      streakAwarded = true;
       return {
         ...current,
         streakPoints: (current.streakPoints || 0) + STREAK_POINTS_PER_DAY,
@@ -254,12 +365,20 @@ async function trackMvpStreakUsers(guild, userIds = [], client) {
         lastStreakDate: window.wibDateKey
       };
     });
+
+    if (streakAwarded) {
+      updateSeasonMvpEntry(guild.id, userId, (current) => ({
+        ...current,
+        streakPoints: (current.streakPoints || 0) + STREAK_POINTS_PER_DAY,
+        streakDays: (current.streakDays || 0) + 1
+      }));
+    }
   }
 }
 
 function tickVoicePointsForGuild(guild, client) {
   const window = computeSeasonWindow();
-  if (window.isPreSeason) {
+  if (window.isPreSeason || window.isOffSeason) {
     return;
   }
 
@@ -300,6 +419,7 @@ function tickVoicePointsForGuild(guild, client) {
         continue;
       }
 
+      let voiceGain = 0;
       updateMvpEntry(guild.id, member.id, (current) => {
         const normalized = resetDailyCountersIfNeeded(current, window.wibDateKey);
         if (normalized.dailyVoicePoints >= VOICE_DAILY_CAP) {
@@ -307,6 +427,7 @@ function tickVoicePointsForGuild(guild, client) {
         }
 
         const gain = Math.min(VOICE_POINTS_PER_TICK, VOICE_DAILY_CAP - normalized.dailyVoicePoints);
+        voiceGain = gain;
         return {
           ...normalized,
           voicePoints: (normalized.voicePoints || 0) + gain,
@@ -314,6 +435,14 @@ function tickVoicePointsForGuild(guild, client) {
           dailyVoicePoints: normalized.dailyVoicePoints + gain
         };
       });
+
+      if (voiceGain > 0) {
+        updateSeasonMvpEntry(guild.id, member.id, (current) => ({
+          ...current,
+          voicePoints: (current.voicePoints || 0) + voiceGain,
+          voiceMinutes: (current.voiceMinutes || 0) + VOICE_TICK_MINUTES
+        }));
+      }
     }
   }
 }
@@ -323,6 +452,11 @@ function addMvpBonusPoints(guildId, userId, points, reason, moderatorId) {
   if (!Number.isInteger(numericPoints) || numericPoints === 0) {
     return null;
   }
+
+  updateSeasonMvpEntry(guildId, userId, (current) => ({
+    ...current,
+    bonusPoints: (current.bonusPoints || 0) + numericPoints
+  }));
 
   return updateMvpEntry(guildId, userId, (current) => {
     const history = Array.isArray(current.bonusHistory) ? [...current.bonusHistory] : [];
@@ -344,8 +478,7 @@ function addMvpBonusPoints(guildId, userId, points, reason, moderatorId) {
   });
 }
 
-async function getRankedMvpEntries(guild, client, limit = 10) {
-  const rawEntries = listMvpEntries(guild.id);
+async function getRankedEntriesFromList(guild, client, rawEntries, limit = 10) {
   const scored = rawEntries
     .map((entry) => ({
       ...entry,
@@ -387,16 +520,45 @@ async function getRankedMvpEntries(guild, client, limit = 10) {
   return resolved;
 }
 
-async function buildMvpBoardPayload(guild, client) {
+async function getRankedMvpEntries(guild, client, limit = 10) {
+  return getRankedEntriesFromList(guild, client, listMvpEntries(guild.id), limit);
+}
+
+async function getRankedSeasonMvpEntries(guild, client, limit = 10) {
+  return getRankedEntriesFromList(guild, client, listSeasonMvpEntries(guild.id), limit);
+}
+
+async function buildMvpBoardPayload(guild, client, { mode = "monthly" } = {}) {
   const state = getGuildMvpState(guild.id);
   const window = computeSeasonWindow();
-  const topEntries = await getRankedMvpEntries(guild, client, 10);
+  const isSeasonMode = mode === "season";
+  const topEntries = isSeasonMode
+    ? await getRankedSeasonMvpEntries(guild, client, 10)
+    : await getRankedMvpEntries(guild, client, 10);
+
+  const seasonNumber = state.seasonNumber || window.seasonNumber || 1;
+  const monthInSeason = state.monthInSeason || window.monthInSeason || 1;
 
   const cardAttachment = await createMvpLeaderboardCard({
-    entries: topEntries,
-    seasonNumber: state.seasonNumber || 1,
-    seasonRangeLabel: window.rangeLabel,
-    isPreSeason: window.isPreSeason
+    entries: window.isOffSeason ? [] : topEntries,
+    seasonNumber,
+    monthInSeason,
+    seasonRangeLabel: isSeasonMode ? window.seasonRangeLabel : window.monthRangeLabel,
+    subtitle: window.isOffSeason
+      ? `Off-Season Break • Season ${window.seasonNumber} Dimulai ${window.nextSeasonStartLabel}`
+      : isSeasonMode
+        ? `Grand MVP Standings — Season ${seasonNumber} (3 Bulan)`
+        : "Best Member of The Month",
+    footerLeft: window.isOffSeason
+      ? `Jeda 2 minggu antar season • Poin aktif lagi ${window.nextSeasonStartLabel} (00:00 WIB)`
+      : isSeasonMode
+        ? `Akumulasi 3 bulan • Penobatan Grand MVP di akhir Season ${seasonNumber}`
+        : "Reset bulanan tiap periode  •  Gunakan /mvp untuk cek detail poinmu",
+    footerRight: window.isOffSeason ? `Off-Season • ${window.monthRangeLabel}` : "",
+    isPreSeason: window.isPreSeason,
+    isOffSeason: window.isOffSeason,
+    nextSeasonStartLabel: window.nextSeasonStartLabel,
+    isSeasonMode
   });
 
   const top3Text = topEntries.slice(0, 3).map((e, idx) => {
@@ -405,18 +567,30 @@ async function buildMvpBoardPayload(guild, client) {
   }).join("\n");
 
   const embed = new EmbedBuilder()
-    .setColor("#38bdf8")
-    .setTitle(`Murphy Valuable Person — Season ${state.seasonNumber || 1}`)
+    .setColor(window.isOffSeason ? "#64748b" : (isSeasonMode ? "#fbbf24" : "#38bdf8"))
+    .setTitle(
+      window.isOffSeason
+        ? `Off-Season MVP — Jeda 2 Minggu (${window.monthRangeLabel})`
+        : isSeasonMode
+          ? `Grand MVP Standings — Season ${seasonNumber} (${window.seasonRangeLabel})`
+          : `Murphy Valuable Person — Season ${seasonNumber} • Month ${monthInSeason}`
+    )
     .setDescription(
       window.isPreSeason
-        ? `Season 1 dimulai **7 Desember 2026 (00:00 WIB)**.\nKumpulkan poin dari **Chat**, **Voice Aktif**, **Streak**, dan **Event**!\n*(Khusus member — staff tidak dihitung).*`
-        : (top3Text
-          ? `**Top 3 Sementara (${window.rangeLabel}):**\n${top3Text}`
-          : `Periode **${window.rangeLabel}** sedang berlangsung. Belum ada poin tercatat!`)
+        ? `Season 1 dimulai **7 Desember 2026 (00:00 WIB)** *(1 Season = 3 bulan, jeda 2 minggu antar season)*.\n*(Khusus member — staff tidak dihitung).*`
+        : window.isOffSeason
+          ? `Sedang dalam **jeda off-season 2 minggu** (${window.monthRangeLabel}).\n**Season ${window.seasonNumber} • Month 1** akan dimulai pada **${window.nextSeasonStartLabel} (00:00 WIB)**!`
+          : (top3Text
+            ? `**Top 3 Sementara (${isSeasonMode ? window.seasonRangeLabel : window.monthRangeLabel}):**\n${top3Text}`
+            : `Periode **${isSeasonMode ? window.seasonRangeLabel : window.monthRangeLabel}** sedang berlangsung. Belum ada poin tercatat!`)
     )
     .setImage("attachment://murphy-mvp-leaderboard.jpg")
     .setFooter({
-      text: "Murphy. | path of our own. • Reset otomatis tiap tanggal 7 (00:00 WIB)"
+      text: window.isOffSeason
+        ? `Murphy. | path of our own. • Season ${window.seasonNumber} dimulai ${window.nextSeasonStartLabel}`
+        : isSeasonMode
+          ? `Murphy. | path of our own. • Grand MVP diumumkan akhir Season ${seasonNumber}`
+          : `Murphy. | path of our own. • Season ${seasonNumber} (${window.seasonRangeLabel}) • Jeda 2 minggu antar season`
     })
     .setTimestamp();
 
@@ -499,73 +673,147 @@ async function rotateMvpRole(guild, previousUserId, newWinnerId, mvpRoleId) {
   return { assigned: true, role };
 }
 
-async function finalizeMvpSeasonForGuild(guild, client, { forceSeasonKey = "" } = {}) {
+async function finalizeMvpSeasonForGuild(guild, client, { forcePeriodKey = "", forceSeasonKey = "" } = {}) {
   const state = getGuildMvpState(guild.id);
   const window = computeSeasonWindow();
-  const nextSeasonKey = forceSeasonKey || window.seasonKey;
-  const ranked = await getRankedMvpEntries(guild, client, 3);
-  const winner = ranked[0] || null;
   const closedSeasonNumber = state.seasonNumber || 1;
-  const closedSeasonKey = state.seasonKey || SEASON_1_START_KEY;
+  const closedMonthInSeason = state.monthInSeason || 1;
+  const closedPeriodKey = state.periodKey || SEASON_1_START_KEY;
+  const isEndOfSeason = closedMonthInSeason >= MONTHS_PER_SEASON;
 
-  let roleResult = { assigned: false };
-  if (winner) {
-    roleResult = await rotateMvpRole(guild, state.currentMvpUserId, winner.userId, state.mvpRoleId);
+  const monthlyRanked = await getRankedMvpEntries(guild, client, 3);
+  const monthlyWinner = monthlyRanked[0] || null;
+
+  let monthlyRoleResult = { assigned: false };
+  if (monthlyWinner) {
+    monthlyRoleResult = await rotateMvpRole(guild, state.currentMvpUserId, monthlyWinner.userId, state.mvpRoleId);
   }
 
-  // Send announcement
+  let grandRanked = [];
+  let grandWinner = null;
+  let grandRoleResult = { assigned: false };
+
+  if (isEndOfSeason) {
+    grandRanked = await getRankedSeasonMvpEntries(guild, client, 3);
+    grandWinner = grandRanked[0] || null;
+    if (grandWinner && state.grandMvpRoleId) {
+      grandRoleResult = await rotateMvpRole(guild, state.currentGrandMvpUserId, grandWinner.userId, state.grandMvpRoleId);
+    }
+  }
+
+  // Send announcement(s)
   const announceChannelId = state.announceChannelId || state.boardChannelId;
-  if (announceChannelId && winner) {
+  if (announceChannelId && (monthlyWinner || grandWinner)) {
     const announceChannel = guild.channels.cache.get(announceChannelId)
       || await guild.channels.fetch(announceChannelId).catch(() => null);
 
     if (announceChannel && announceChannel.type === ChannelType.GuildText) {
-      const podiumLines = ranked.map((entry, idx) => {
-        const medals = ["🥇", "🥈", "🥉"];
-        return `${medals[idx]} <@${entry.userId}> — **${entry.totalPoints.toLocaleString("id-ID")} PTS** *(Chat ${entry.chatMessages} • VC ${(entry.voiceMinutes / 60).toFixed(1)}h • Streak ${entry.streakDays}d)*`;
-      }).join("\n");
+      if (monthlyWinner) {
+        const podiumLines = monthlyRanked.map((entry, idx) => {
+          const medals = ["🥇", "🥈", "🥉"];
+          return `${medals[idx]} <@${entry.userId}> — **${entry.totalPoints.toLocaleString("id-ID")} PTS** *(Chat ${entry.chatMessages} • VC ${(entry.voiceMinutes / 60).toFixed(1)}h • Streak ${entry.streakDays}d)*`;
+        }).join("\n");
 
-      const announceEmbed = new EmbedBuilder()
-        .setColor("#fbbf24")
-        .setAuthor({ name: "Murphy. | path of our own." })
-        .setTitle(`🏆 MURPHY VALUABLE PERSON — SEASON ${closedSeasonNumber}`)
-        .setDescription(
-          [
-            `Selamat kepada <@${winner.userId}> sebagai **Best Member of The Month (MVP)** Season ${closedSeasonNumber}!`,
-            "",
-            "**Top 3 Podium:**",
-            podiumLines,
-            "",
-            roleResult.assigned && state.mvpRoleId
-              ? `Role <@&${state.mvpRoleId}> telah diberikan secara otomatis!`
-              : "Terima kasih atas kontribusi & keaktifannya di Murphy!",
-            "",
-            `Season ${closedSeasonNumber + 1} resmi dimulai sekarang — poin di-reset ke 0!`
-          ].join("\n")
-        )
-        .setThumbnail(winner.avatarUrl || null)
-        .setFooter({ text: "Murphy Valuable Person • Best Member of The Month" })
-        .setTimestamp();
+        const announceEmbed = new EmbedBuilder()
+          .setColor("#38bdf8")
+          .setAuthor({ name: "Murphy. | path of our own." })
+          .setTitle(`🏆 MURPHY VALUABLE PERSON — S${closedSeasonNumber} MONTH ${closedMonthInSeason}`)
+          .setDescription(
+            [
+              `Selamat kepada <@${monthlyWinner.userId}> sebagai **Best Member of The Month (MVP)** Season ${closedSeasonNumber} Bulan ${closedMonthInSeason}!`,
+              "",
+              "**Top 3 Bulanan:**",
+              podiumLines,
+              "",
+              monthlyRoleResult.assigned && state.mvpRoleId
+                ? `Role <@&${state.mvpRoleId}> telah diberikan secara otomatis!`
+                : "Terima kasih atas kontribusi & keaktifannya di Murphy!",
+              "",
+              isEndOfSeason
+                ? `Bulan ke-3 selesai — Season ${closedSeasonNumber} resmi ditutup!`
+                : `Poin bulanan di-reset untuk **Season ${closedSeasonNumber} • Month ${closedMonthInSeason + 1}** *(akumulasi Season ${closedSeasonNumber} tetap berlanjut menuju Grand MVP)*!`
+            ].join("\n")
+          )
+          .setThumbnail(monthlyWinner.avatarUrl || null)
+          .setFooter({ text: "Murphy Valuable Person • Best Member of The Month" })
+          .setTimestamp();
 
-      await announceChannel.send({
-        content: `🎉 Selamat <@${winner.userId}>!`,
-        embeds: [announceEmbed]
-      }).catch(() => null);
+        await announceChannel.send({
+          content: `🎉 Selamat <@${monthlyWinner.userId}>!`,
+          embeds: [announceEmbed]
+        }).catch(() => null);
+      }
+
+      if (isEndOfSeason && grandWinner) {
+        const grandPodiumLines = grandRanked.map((entry, idx) => {
+          const medals = ["👑", "🥈", "🥉"];
+          return `${medals[idx]} <@${entry.userId}> — **${entry.totalPoints.toLocaleString("id-ID")} PTS** *(akumulasi 3 bulan)*`;
+        }).join("\n");
+
+        const grandEmbed = new EmbedBuilder()
+          .setColor("#fbbf24")
+          .setAuthor({ name: "Murphy. | path of our own." })
+          .setTitle(`👑 GRAND MVP — SEASON ${closedSeasonNumber}`)
+          .setDescription(
+            [
+              `Setelah 3 bulan perjalanan **Season ${closedSeasonNumber}**, selamat kepada <@${grandWinner.userId}> sebagai **GRAND MURPHY VALUABLE PERSON**!`,
+              "",
+              "**Top 3 Akumulasi Season:**",
+              grandPodiumLines,
+              "",
+              grandRoleResult.assigned && state.grandMvpRoleId
+                ? `Role eksklusif <@&${state.grandMvpRoleId}> telah diberikan!`
+                : "Selamat atas pencapaian luar biasa selama 1 Season penuh!",
+              "",
+              `✨ Jeda **Off-Season 2 minggu** dimulai sekarang — **Season ${closedSeasonNumber + 1}** akan dibuka otomatis pada **${window.nextSeasonStartLabel} (00:00 WIB)**!`
+            ].join("\n")
+          )
+          .setThumbnail(grandWinner.avatarUrl || null)
+          .setFooter({ text: `Grand MVP Season ${closedSeasonNumber} • Murphy. | path of our own.` })
+          .setTimestamp();
+
+        await announceChannel.send({
+          content: `👑 Selamat kepada Grand MVP Season ${closedSeasonNumber}: <@${grandWinner.userId}>!`,
+          embeds: [grandEmbed]
+        }).catch(() => null);
+      }
     }
   }
 
-  // Archive to Hall of Fame & reset entries
+  const nextSeasonNumber = isEndOfSeason ? closedSeasonNumber + 1 : closedSeasonNumber;
+  const nextMonthInSeason = isEndOfSeason ? 1 : closedMonthInSeason + 1;
+  const nextPeriodKey = forcePeriodKey || window.periodKey;
+  const nextSeasonKey = isEndOfSeason ? (forceSeasonKey || window.seasonKey) : (state.seasonKey || window.seasonKey);
+
+  // Archive to Hall of Fame & reset monthly (and season if Month 3 ended)
   updateGuildMvpState(guild.id, (cur) => {
     const hallOfFame = Array.isArray(cur.hallOfFame) ? [...cur.hallOfFame] : [];
-    if (winner) {
+    if (monthlyWinner) {
       hallOfFame.unshift({
         seasonNumber: closedSeasonNumber,
-        seasonKey: closedSeasonKey,
+        monthInSeason: closedMonthInSeason,
+        periodKey: closedPeriodKey,
         closedAt: new Date().toISOString(),
-        winnerUserId: winner.userId,
-        winnerTag: winner.displayName,
-        totalPoints: winner.totalPoints,
-        top3: ranked.map((e) => ({
+        winnerUserId: monthlyWinner.userId,
+        winnerTag: monthlyWinner.displayName,
+        totalPoints: monthlyWinner.totalPoints,
+        top3: monthlyRanked.map((e) => ({
+          userId: e.userId,
+          displayName: e.displayName,
+          totalPoints: e.totalPoints
+        }))
+      });
+    }
+
+    const seasonHallOfFame = Array.isArray(cur.seasonHallOfFame) ? [...cur.seasonHallOfFame] : [];
+    if (isEndOfSeason && grandWinner) {
+      seasonHallOfFame.unshift({
+        seasonNumber: closedSeasonNumber,
+        closedAt: new Date().toISOString(),
+        winnerUserId: grandWinner.userId,
+        winnerTag: grandWinner.displayName,
+        totalPoints: grandWinner.totalPoints,
+        top3: grandRanked.map((e) => ({
           userId: e.userId,
           displayName: e.displayName,
           totalPoints: e.totalPoints
@@ -575,12 +823,17 @@ async function finalizeMvpSeasonForGuild(guild, client, { forceSeasonKey = "" } 
 
     return {
       ...cur,
-      seasonNumber: closedSeasonNumber + 1,
+      seasonNumber: nextSeasonNumber,
+      monthInSeason: nextMonthInSeason,
+      periodKey: nextPeriodKey,
       seasonKey: nextSeasonKey,
-      seasonStartedAt: new Date().toISOString(),
-      currentMvpUserId: winner ? winner.userId : cur.currentMvpUserId,
+      seasonStartedAt: isEndOfSeason ? new Date().toISOString() : cur.seasonStartedAt,
+      currentMvpUserId: monthlyWinner ? monthlyWinner.userId : cur.currentMvpUserId,
+      currentGrandMvpUserId: (isEndOfSeason && grandWinner) ? grandWinner.userId : cur.currentGrandMvpUserId,
       entries: {},
-      hallOfFame
+      seasonEntries: isEndOfSeason ? {} : (cur.seasonEntries || {}),
+      hallOfFame,
+      seasonHallOfFame
     };
   });
 
@@ -588,9 +841,13 @@ async function finalizeMvpSeasonForGuild(guild, client, { forceSeasonKey = "" } 
 
   return {
     closedSeasonNumber,
-    winner,
-    ranked,
-    roleAssigned: roleResult.assigned
+    closedMonthInSeason,
+    isEndOfSeason,
+    winner: monthlyWinner,
+    grandWinner,
+    ranked: monthlyRanked,
+    roleAssigned: monthlyRoleResult.assigned,
+    grandRoleAssigned: grandRoleResult.assigned
   };
 }
 
@@ -601,8 +858,32 @@ async function checkSeasonRolloverForGuild(guild, client) {
   }
 
   const state = getGuildMvpState(guild.id);
-  if (state.seasonKey && state.seasonKey < window.seasonKey) {
-    await finalizeMvpSeasonForGuild(guild, client, { forceSeasonKey: window.seasonKey });
+  const storedPeriodKey = state.periodKey || state.seasonKey || SEASON_1_START_KEY;
+
+  if (storedPeriodKey === window.periodKey) {
+    return false;
+  }
+
+  // Transitioning OUT of off-season into the new active season (no finalize needed — already finalized when entering off-season)
+  if (storedPeriodKey.startsWith("off:") && !window.isOffSeason) {
+    updateGuildMvpState(guild.id, (cur) => ({
+      ...cur,
+      seasonNumber: window.seasonNumber,
+      monthInSeason: window.monthInSeason,
+      periodKey: window.periodKey,
+      seasonKey: window.seasonKey,
+      seasonStartedAt: new Date().toISOString()
+    }));
+    await refreshMvpBoardForGuild(guild, client).catch(() => null);
+    return true;
+  }
+
+  // Active month ended (either moving to next month in season, OR Month 3 ended -> entering 2-week off-season)
+  if (!storedPeriodKey.startsWith("off:")) {
+    await finalizeMvpSeasonForGuild(guild, client, {
+      forcePeriodKey: window.periodKey,
+      forceSeasonKey: window.seasonKey
+    });
     return true;
   }
 
@@ -660,7 +941,9 @@ module.exports = {
   finalizeMvpSeasonForGuild,
   getGuildMvpState,
   getMvpEntry,
+  getSeasonMvpEntry,
   getRankedMvpEntries,
+  getRankedSeasonMvpEntries,
   getTotalPoints,
   isExcludedStaffMember,
   refreshMvpBoardForGuild,
