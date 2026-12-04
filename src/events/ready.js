@@ -15,6 +15,7 @@ const { startVoiceAutoRoleScheduler } = require("../modules/voice-roles/voiceAut
 const { startStaffDutyScheduler } = require("../modules/staff-duty/scheduler");
 const { startSocialAlertScheduler } = require("../modules/social-alerts/socialAlertSystem");
 const { warmupWelcomeCardBackground } = require("../modules/community/welcomeCard");
+const { startMvpScheduler } = require("../modules/mvp/mvpSystem");
 
 module.exports = {
   name: "clientReady",
@@ -77,6 +78,7 @@ module.exports = {
     startVoiceAutoRoleScheduler(client);
     startStaffDutyScheduler(client);
     startSocialAlertScheduler(client);
+    startMvpScheduler(client);
     await refreshAllMusicBoards(client).catch((error) => {
       console.error("Failed to refresh music boards:", error);
     });

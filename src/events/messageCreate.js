@@ -23,6 +23,7 @@ const {
 const { awardTrackedChatCoins } = require("../modules/shop/shopSystem");
 const { touchPrivateRoomActivity } = require("../modules/private-rooms/privateRoomSystem");
 const { handleAutoThreadMessage } = require("../modules/autothread/autoThreadSystem");
+const { trackMvpChatMessage } = require("../modules/mvp/mvpSystem");
 const { handleSocialWebhookBridgeMessage } = require("../modules/social-alerts/socialAlertSystem");
 
 module.exports = {
@@ -55,6 +56,10 @@ module.exports = {
       .catch((error) => {
         console.error("Failed to track chat message/coins:", error);
       });
+
+    trackMvpChatMessage(message, client).catch((error) => {
+      console.error("Failed to track MVP chat message:", error);
+    });
 
     const questionAfkContext = parseQuestionAfkCommand(message.content);
 

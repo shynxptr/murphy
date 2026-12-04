@@ -10,6 +10,7 @@ const { createStreakNotificationCard } = require("./streakCard");
 const { createStreakInfoCard } = require("./streakInfoCard");
 const { createStreakTopBoardCard } = require("./streakTopBoardCard");
 const { awardStreakXp } = require("../levels/levelSystem");
+const { trackMvpStreakUsers } = require("../mvp/mvpSystem");
 const streakTopBoardRefreshes = new Map();
 const PENDING_STREAK_EMOJI = "❓";
 
@@ -1111,6 +1112,9 @@ async function handleActivePairInteraction(message, client, settings, pair, part
     additionalMessages: partnerMessage ? [partnerMessage] : []
   });
   await awardStreakXp(message.guild, completedPair.userIds, client, message.channel.id);
+  trackMvpStreakUsers(message.guild, completedPair.userIds, client).catch((error) => {
+    console.error("Failed to track MVP streak:", error);
+  });
   await replyWithTemporaryMessage(message, "Streak hari ini selesai.", client);
   return true;
 }
@@ -1162,6 +1166,9 @@ async function handlePendingAcceptance(message, client, settings, pendingTargetI
     client
   });
   await awardStreakXp(message.guild, acceptedPair.userIds, client, message.channel.id);
+  trackMvpStreakUsers(message.guild, acceptedPair.userIds, client).catch((error) => {
+    console.error("Failed to track MVP streak:", error);
+  });
   return true;
 }
 
