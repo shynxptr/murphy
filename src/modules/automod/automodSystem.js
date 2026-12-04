@@ -627,6 +627,72 @@ function hasActiveAutomodRules(settings) {
   );
 }
 
+const MAX_AUTOMOD_SNIPES_PER_CHANNEL = 15;
+const MAX_AUTOMOD_SNIPES_PER_GUILD = 25;
+const automodSnipesByChannel = new Map();
+const automodSnipesByGuild = new Map();
+
+function recordAutomodSnipe(message, violation) {
+  if (!message?.guild?.id || !message?.channel?.id) {
+    return;
+  }
+
+  const entry = {
+    messageId: message.id,
+    guildId: message.guild.id,
+    channelId: message.channel.id,
+    channelName: message.channel.name || "",
+    authorId: message.author?.id || "",
+    authorTag: message.author?.tag || message.author?.username || "Unknown",
+    authorAvatarUrl: typeof message.author?.displayAvatarURL === "function"
+      ? message.author.displayAvatarURL({ extension: "png", forceStatic: true, size: 128 })
+      : "",
+    content: truncateText(message.content || "", 2000),
+    attachments: message.attachments?.size
+      ? [...message.attachments.values()].map((item) => ({
+        name: item.name || "attachment",
+        url: item.url
+      }))
+      : [],
+    ruleKey: violation?.ruleKey || "",
+    ruleLabel: violation?.ruleLabel || "Automod",
+    reason: violation?.reason || "",
+    details: truncateText(violation?.details || "", 200),
+    deletedAt: Date.now()
+  };
+
+  const channelKey = `${message.guild.id}:${message.channel.id}`;
+  const channelList = automodSnipesByChannel.get(channelKey) || [];
+  channelList.unshift(entry);
+  if (channelList.length > MAX_AUTOMOD_SNIPES_PER_CHANNEL) {
+    channelList.length = MAX_AUTOMOD_SNIPES_PER_CHANNEL;
+  }
+  automodSnipesByChannel.set(channelKey, channelList);
+
+  const guildList = automodSnipesByGuild.get(message.guild.id) || [];
+  guildList.unshift(entry);
+  if (guildList.length > MAX_AUTOMOD_SNIPES_PER_GUILD) {
+    guildList.length = MAX_AUTOMOD_SNIPES_PER_GUILD;
+  }
+  automodSnipesByGuild.set(message.guild.id, guildList);
+}
+
+function getAutomodSnipes(guildId, channelId) {
+  if (!guildId || !channelId) {
+    return [];
+  }
+
+  return automodSnipesByChannel.get(`${guildId}:${channelId}`) || [];
+}
+
+function getGuildAutomodSnipes(guildId) {
+  if (!guildId) {
+    return [];
+  }
+
+  return automodSnipesByGuild.get(guildId) || [];
+}
+
 async function handleAutomodMessage(message) {
   const settings = getAutomodSettings(message.guild.id);
 
@@ -649,6 +715,8 @@ async function handleAutomodMessage(message) {
   if (!deleted) {
     return false;
   }
+
+  recordAutomodSnipe(message, violation);
 
   await Promise.allSettled([
     sendTemporaryNotice(message, violation.reason),
@@ -775,6 +843,8 @@ module.exports = {
   DEFAULT_LINK_BYPASS_DOMAINS,
   buildAutomodStatusEmbed,
   getAutomodSettings,
+  getAutomodSnipes,
+  getGuildAutomodSnipes,
   handleAutomodMessage,
   removeBadWord,
   removeLinkBypass,
