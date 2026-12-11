@@ -566,8 +566,14 @@ async function buildMvpBoardPayload(guild, client, { mode = "monthly" } = {}) {
     return `${medals[idx]} <@${e.userId}> — **${e.totalPoints.toLocaleString("id-ID")} pts**`;
   }).join("\n");
 
-  const embed = new EmbedBuilder()
-    .setColor(window.isOffSeason ? "#64748b" : (isSeasonMode ? "#fbbf24" : "#38bdf8"))
+  const accentColor = window.isOffSeason ? "#64748b" : (isSeasonMode ? "#fbbf24" : "#38bdf8");
+
+  const imageEmbed = new EmbedBuilder()
+    .setColor(accentColor)
+    .setImage("attachment://murphy-mvp-leaderboard.jpg");
+
+  const listEmbed = new EmbedBuilder()
+    .setColor(accentColor)
     .setTitle(
       window.isOffSeason
         ? `Off-Season MVP — Jeda 2 Minggu (${window.monthRangeLabel})`
@@ -584,7 +590,6 @@ async function buildMvpBoardPayload(guild, client, { mode = "monthly" } = {}) {
             ? `**Top 3 Sementara (${isSeasonMode ? window.seasonRangeLabel : window.monthRangeLabel}):**\n${top3Text}`
             : `Periode **${isSeasonMode ? window.seasonRangeLabel : window.monthRangeLabel}** sedang berlangsung. Belum ada poin tercatat!`)
     )
-    .setImage("attachment://murphy-mvp-leaderboard.jpg")
     .setFooter({
       text: window.isOffSeason
         ? `Murphy. | path of our own. • Season ${window.seasonNumber} dimulai ${window.nextSeasonStartLabel}`
@@ -595,7 +600,7 @@ async function buildMvpBoardPayload(guild, client, { mode = "monthly" } = {}) {
     .setTimestamp();
 
   return {
-    embeds: [embed],
+    embeds: [imageEmbed, listEmbed],
     files: [cardAttachment]
   };
 }

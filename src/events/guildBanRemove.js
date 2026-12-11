@@ -1,23 +1,33 @@
+const { AuditLogEvent } = require("discord.js");
 const { buildModLogEmbed, sendModLog } = require("../modules/moderation/modLogSystem");
 
 module.exports = {
   name: "guildBanRemove",
   async execute(ban, client) {
-    let moderatorTag = "Unknown";
+    if (!ban?.guild || !ban?.user) {
+      return;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    let moderatorValue = "Unknown";
     let reason = "No reason provided";
     let isBotAction = false;
 
     try {
       const logs = await ban.guild.fetchAuditLogs({
-        type: 23, // MemberBanRemove
-        limit: 1
+        type: AuditLogEvent.MemberBanRemove,
+        limit: 3
       });
-      const entry = logs.entries.first();
+      const entry = logs.entries.find(
+        (item) => item.target?.id === ban.user.id && Date.now() - item.createdTimestamp < 10_000
+      );
 
-      if (entry && entry.target?.id === ban.user.id
-        && Date.now() - entry.createdTimestamp < 5000) {
-        moderatorTag = entry.executor?.tag || "Unknown";
-        reason = entry.reason || "No reason provided";
+      if (entry) {
+        moderatorValue = entry.executor
+          ? `${entry.executor} (\`${entry.executor.tag}\`)`
+          : "Unknown";
+        reason = entry.reason || reason;
         isBotAction = entry.executor?.id === client.user?.id;
       }
     } catch {
@@ -35,11 +45,16 @@ module.exports = {
       color: 0x22c55e,
       fields: [
         { name: "User", value: `${ban.user} (\`${ban.user.tag}\`)`, inline: false },
-        { name: "Moderator", value: moderatorTag, inline: true },
-        { name: "Reason", value: reason, inline: true }
+        { name: "Moderator", value: moderatorValue, inline: true },
+        { name: "Reason", value: String(reason).slice(0, 1024), inline: true }
       ],
       footerText: `User ID: ${ban.user.id}`
     });
+
+    const avatarUrl = ban.user.displayAvatarURL?.({ extension: "png", forceStatic: true, size: 256 });
+    if (avatarUrl) {
+      embed.setThumbnail(avatarUrl);
+    }
 
     await sendModLog(ban.guild, "ban", embed);
   }

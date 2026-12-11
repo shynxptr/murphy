@@ -15,9 +15,11 @@ const segoeSemibold = fs.existsSync("C:\\Windows\\Fonts\\seguisb.ttf")
   ? GlobalFonts.registerFromPath("C:\\Windows\\Fonts\\seguisb.ttf", "Segoe UI Semibold")
   : false;
 
-const FONT_REGULAR = segoeRegular ? "Segoe UI" : "sans-serif";
-const FONT_SEMIBOLD = segoeSemibold ? "Segoe UI Semibold" : (segoeBold ? "Segoe UI Bold" : "sans-serif");
-const FONT_BOLD = segoeBold ? "Segoe UI Bold" : "sans-serif";
+const FONT_REGULAR = segoeRegular ? '"Segoe UI", "DejaVu Sans", sans-serif' : '"DejaVu Sans", sans-serif';
+const FONT_SEMIBOLD = segoeSemibold
+  ? '"Segoe UI Semibold", "Segoe UI Bold", "DejaVu Sans", sans-serif'
+  : (segoeBold ? '"Segoe UI Bold", "DejaVu Sans", sans-serif' : '"DejaVu Sans", sans-serif');
+const FONT_BOLD = segoeBold ? '"Segoe UI Bold", "DejaVu Sans", sans-serif' : '"DejaVu Sans", sans-serif';
 
 let cachedBg = null;
 let bgLoaded = false;
@@ -68,7 +70,7 @@ function drawCrown(ctx, cx, cy, size, fill) {
   ctx.translate(cx, cy);
   ctx.beginPath();
   const w = size;
-  const h = size * 0.65;
+  const h = size * 0.62;
   ctx.moveTo(-w * 0.5, h * 0.45);
   ctx.lineTo(-w * 0.58, -h * 0.25);
   ctx.lineTo(-w * 0.22, h * 0.05);
@@ -77,17 +79,14 @@ function drawCrown(ctx, cx, cy, size, fill) {
   ctx.lineTo(w * 0.58, -h * 0.25);
   ctx.lineTo(w * 0.5, h * 0.45);
   ctx.closePath();
-  ctx.shadowColor = "rgba(251, 191, 36, 0.65)";
-  ctx.shadowBlur = 12;
+  ctx.shadowColor = "rgba(251, 191, 36, 0.55)";
+  ctx.shadowBlur = 10;
   ctx.fillStyle = fill;
   ctx.fill();
-  ctx.lineWidth = 1.5;
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.8)";
-  ctx.stroke();
   ctx.restore();
 }
 
-function drawSparkle(ctx, x, y, r, alpha = 0.7) {
+function drawSparkle(ctx, x, y, r, alpha = 0.85) {
   ctx.save();
   ctx.translate(x, y);
   ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
@@ -131,10 +130,21 @@ const AVATAR_GRADIENTS = [
   ["#22d3ee", "#0284c7"]
 ];
 
-function drawCircularAvatar(ctx, cx, cy, radius, image, fallbackName, gradientIndex, ringColor, ringWidth = 3) {
+function extractInitials(name) {
+  const cleaned = String(name || "").replace(/[^a-zA-Z0-9\s]/g, "").trim();
+  if (!cleaned) return "M";
+  return cleaned
+    .split(/\s+/)
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase() || "M";
+}
+
+function drawCircularAvatar(ctx, cx, cy, radius, image, fallbackName, gradientIndex, ringColor, ringWidth = 3.5) {
   ctx.save();
   ctx.shadowColor = ringColor;
-  ctx.shadowBlur = 14;
+  ctx.shadowBlur = 12;
   ctx.beginPath();
   ctx.arc(cx, cy, radius + ringWidth * 0.5, 0, Math.PI * 2);
   ctx.strokeStyle = ringColor;
@@ -157,19 +167,11 @@ function drawCircularAvatar(ctx, cx, cy, radius, image, fallbackName, gradientIn
     ctx.fillStyle = grad;
     ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
 
-    const initials = String(fallbackName || "M")
-      .trim()
-      .split(/\s+/)
-      .map((part) => part[0])
-      .join("")
-      .slice(0, 2)
-      .toUpperCase() || "M";
-
     ctx.fillStyle = "#ffffff";
-    ctx.font = `bold ${Math.round(radius * 0.78)}px "${FONT_BOLD}"`;
+    ctx.font = `bold ${Math.round(radius * 0.78)}px ${FONT_BOLD}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(initials, cx, cy + 1);
+    ctx.fillText(extractInitials(fallbackName), cx, cy + 1);
   }
 
   ctx.restore();
@@ -186,333 +188,367 @@ async function createMvpLeaderboardCard({
   monthInSeason = 1,
   seasonRangeLabel = "7 Des – 7 Jan",
   subtitle = "Best Member of The Month",
-  footerLeft = "Reset bulanan tiap periode  •  Gunakan /mvp untuk cek detail poinmu",
+  footerLeft = "Gunakan /mvp untuk cek detail poinmu  •  Khusus Member (Staff tidak dihitung)",
   footerRight = "",
   isPreSeason = false,
   isOffSeason = false,
   nextSeasonStartLabel = "",
   isSeasonMode = false
 } = {}) {
-  const W = 900;
-  const listCount = Math.max(0, Math.min(7, entries.length - 3));
-  const H = entries.length <= 3 ? 620 : 590 + listCount * 86 + 68;
-
+  const W = 1280;
+  const H = 740;
   const canvas = new Canvas(W, H);
   const ctx = canvas.getContext("2d");
 
-  // 1. Sky Background
+  // 1. Sky Background (landscape cover fit biased toward clouds)
   const bg = await getBackgroundImage();
   if (bg) {
     const scale = Math.max(W / bg.width, H / bg.height);
     const drawW = bg.width * scale;
     const drawH = bg.height * scale;
-    ctx.drawImage(bg, (W - drawW) / 2, (H - drawH) / 2, drawW, drawH);
+    ctx.drawImage(bg, (W - drawW) / 2, (H - drawH) * 0.62, drawW, drawH);
   } else {
-    const fallbackBg = ctx.createLinearGradient(0, 0, 0, H);
+    const fallbackBg = ctx.createLinearGradient(0, 0, W, H);
     fallbackBg.addColorStop(0, "#1d4ed8");
     fallbackBg.addColorStop(1, "#60a5fa");
     ctx.fillStyle = fallbackBg;
     ctx.fillRect(0, 0, W, H);
   }
 
-  // 2. Atmospheric overlay
-  const atmos = ctx.createLinearGradient(0, 0, 0, H);
-  atmos.addColorStop(0.0, "rgba(12, 42, 92, 0.34)");
-  atmos.addColorStop(0.35, "rgba(14, 52, 110, 0.16)");
-  atmos.addColorStop(0.72, "rgba(12, 34, 74, 0.24)");
-  atmos.addColorStop(1.0, "rgba(10, 26, 58, 0.48)");
+  // 2. Soft sky tint
+  const atmos = ctx.createLinearGradient(0, 0, W, H);
+  atmos.addColorStop(0.0, "rgba(10, 44, 96, 0.30)");
+  atmos.addColorStop(0.5, "rgba(14, 58, 122, 0.14)");
+  atmos.addColorStop(1.0, "rgba(10, 32, 74, 0.34)");
   ctx.fillStyle = atmos;
   ctx.fillRect(0, 0, W, H);
 
-  drawSparkle(ctx, 110, 95, 9, 0.75);
-  drawSparkle(ctx, 795, 118, 11, 0.8);
-  drawSparkle(ctx, 745, 72, 6, 0.55);
-  drawSparkle(ctx, 155, 155, 5, 0.5);
-
-  drawRoundedRect(ctx, 24, 24, W - 48, H - 48, 30);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.32)";
+  // Outer crisp frame
+  drawRoundedRect(ctx, 18, 18, W - 36, H - 36, 26);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // 3. Header
-  const pillW = 310;
-  const pillH = 34;
-  const pillX = (W - pillW) / 2;
-  const pillY = 48;
-  drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 17);
-  ctx.fillStyle = "rgba(255, 255, 255, 0.20)";
-  ctx.fill();
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  ctx.fillStyle = "#ffffff";
-  ctx.font = `600 14px "${FONT_SEMIBOLD}"`;
-  ctx.textAlign = "center";
+  // 3. Landscape Header
+  drawSparkle(ctx, 50, 56, 8, 0.85);
+  ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText("Murphy. | path of our own.", W / 2, pillY + pillH / 2 + 1);
+  ctx.fillStyle = "rgba(240, 249, 255, 0.94)";
+  ctx.font = `600 15px ${FONT_SEMIBOLD}`;
+  ctx.fillText(`Murphy. | path of our own.   •   ${subtitle}`, 68, 56);
 
   ctx.save();
-  ctx.shadowColor = "rgba(8, 25, 58, 0.45)";
-  ctx.shadowBlur = 18;
-  ctx.shadowOffsetY = 4;
+  ctx.shadowColor = "rgba(8, 28, 66, 0.40)";
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 3;
   ctx.fillStyle = "#ffffff";
-  ctx.font = `bold 44px "${FONT_BOLD}"`;
-  ctx.fillText("MURPHY VALUABLE PERSON", W / 2, 118);
+  ctx.font = `bold 38px ${FONT_BOLD}`;
+  ctx.fillText("MURPHY VALUABLE PERSON", 46, 96);
   ctx.restore();
 
-  ctx.fillStyle = "rgba(241, 248, 255, 0.94)";
-  ctx.font = `600 18px "${FONT_SEMIBOLD}"`;
-  ctx.fillText(subtitle, W / 2, 154);
+  // Top-right Season Pill
+  const sPillW = 330;
+  const sPillH = 54;
+  const sPillX = W - 46 - sPillW;
+  const sPillY = 48;
+  drawRoundedRect(ctx, sPillX, sPillY, sPillW, sPillH, 16);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.48)";
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  const pillHeading = isOffSeason
+    ? `OFF-SEASON  •  JEDA 2 MINGGU`
+    : isSeasonMode
+      ? `GRAND MVP  •  SEASON ${seasonNumber}`
+      : `SEASON ${seasonNumber}  •  MONTH ${monthInSeason}`;
+  const pillSub = isOffSeason
+    ? `Season ${seasonNumber} mulai ${nextSeasonStartLabel || "segera"}`
+    : isSeasonMode
+      ? `Akumulasi ${seasonRangeLabel}`
+      : `Periode ${seasonRangeLabel}  •  Reset tgl 7`;
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `bold 16.5px ${FONT_BOLD}`;
+  ctx.fillText(pillHeading, sPillX + sPillW / 2, sPillY + 19);
+  ctx.fillStyle = "rgba(240, 249, 255, 0.92)";
+  ctx.font = `600 13px ${FONT_SEMIBOLD}`;
+  ctx.fillText(pillSub, sPillX + sPillW / 2, sPillY + 39);
 
   // Load avatars concurrently
   const top10 = entries.slice(0, 10);
   const avatarImages = await Promise.all(top10.map((entry) => fetchAvatarImage(entry.avatarUrl)));
 
-  // Empty state / Pre-season state
+  const leftX = 46;
+  const leftW = 528;
+  const topY = 132;
+
   if (!top10.length) {
-    const boxX = 80;
-    const boxY = 230;
-    const boxW = W - 160;
-    const boxH = 240;
-    drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 24);
-    ctx.fillStyle = "rgba(12, 32, 68, 0.56)";
+    const boxX = 120;
+    const boxY = 210;
+    const boxW = W - 240;
+    const boxH = 340;
+    drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 26);
+    ctx.fillStyle = "rgba(12, 32, 68, 0.62)";
     ctx.fill();
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.30)";
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.34)";
+    ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    ctx.fillStyle = "#ffffff";
-    ctx.font = `bold 24px "${FONT_BOLD}"`;
     ctx.textAlign = "center";
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `bold 30px ${FONT_BOLD}`;
     ctx.fillText(
       isPreSeason
         ? "Season 1 Dimulai 7 Desember!"
         : isOffSeason
           ? `Off-Season (Jeda 2 Minggu) • Season ${seasonNumber} Segera Mulai!`
-          : "Belum Ada Data MVP Bulan Ini",
+          : "Belum Ada Data MVP Periode Ini",
       W / 2,
-      boxY + 95
+      boxY + 135
     );
 
-    ctx.fillStyle = "rgba(219, 234, 254, 0.86)";
-    ctx.font = `400 16px "${FONT_REGULAR}"`;
+    ctx.fillStyle = "rgba(219, 234, 254, 0.90)";
+    ctx.font = `400 19px ${FONT_REGULAR}`;
     ctx.fillText(
       isPreSeason
-        ? "Kumpulkan poin dari Chat, Voice aktif, dan Streak harian."
+        ? "Kumpulkan poin dari Chat, Voice aktif, dan Streak harian (Khusus Member)."
         : isOffSeason
           ? `Season ${seasonNumber} resmi dibuka pada ${nextSeasonStartLabel || "segera"} (00:00 WIB).`
           : "Mulai aktif chat, voice, dan streak untuk masuk klasemen MVP!",
       W / 2,
-      boxY + 135
+      boxY + 188
     );
   } else {
-    // 4. Top 3 Podium
-    const podiumSlots = [
-      { idx: 1, x: 52, y: 222, w: 244, h: 246, avatarR: 38, ring: "#e2e8f0", badgeBg: "rgba(226, 232, 240, 0.95)", badgeText: "#0f172a", accent: "#e2e8f0", isWinner: false },
-      { idx: 0, x: 314, y: 192, w: 272, h: 276, avatarR: 46, ring: "#fbbf24", badgeBg: "#fbbf24", badgeText: "#1e1b0a", accent: "#fde047", isWinner: true },
-      { idx: 2, x: 604, y: 234, w: 244, h: 234, avatarR: 36, ring: "#f59e0b", badgeBg: "rgba(245, 158, 11, 0.95)", badgeText: "#1e1306", accent: "#fdba74", isWinner: false }
+    // 4. LEFT COLUMN: #1 Hero Card + #2/#3 Podium Cards
+    const heroH = 278;
+    ctx.save();
+    drawRoundedRect(ctx, leftX, topY, leftW, heroH, 24);
+    ctx.shadowColor = "rgba(10, 28, 64, 0.30)";
+    ctx.shadowBlur = 22;
+    ctx.shadowOffsetY = 8;
+    const heroGrad = ctx.createLinearGradient(leftX, topY, leftX + leftW, topY + heroH);
+    heroGrad.addColorStop(0, "rgba(15, 38, 82, 0.72)");
+    heroGrad.addColorStop(1, "rgba(10, 24, 56, 0.82)");
+    ctx.fillStyle = heroGrad;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "rgba(251, 191, 36, 0.82)";
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    ctx.restore();
+
+    const e1 = top10[0];
+    const heroAvX = leftX + 102;
+    const heroAvY = topY + 126;
+    drawCrown(ctx, heroAvX, heroAvY - 74, 34, "#fbbf24");
+    drawCircularAvatar(ctx, heroAvX, heroAvY, 58, avatarImages[0], e1.displayName, 0, "#fbbf24", 4.5);
+
+    drawRoundedRect(ctx, heroAvX - 38, heroAvY + 46, 76, 26, 13);
+    ctx.fillStyle = "#fbbf24";
+    ctx.fill();
+    ctx.fillStyle = "#1c1907";
+    ctx.font = `bold 14px ${FONT_BOLD}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("#1 MVP", heroAvX, heroAvY + 59);
+
+    const hInfoX = leftX + 186;
+    const hInfoW = leftW - 210;
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#fde047";
+    ctx.font = `600 13.5px ${FONT_SEMIBOLD}`;
+    ctx.fillText(isSeasonMode ? "GRAND MVP LEADER" : "CURRENT LEADER", hInfoX, topY + 52);
+
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `bold 30px ${FONT_BOLD}`;
+    ctx.fillText(fitText(ctx, e1.displayName, hInfoW), hInfoX, topY + 86);
+
+    ctx.fillStyle = "rgba(203, 224, 255, 0.82)";
+    ctx.font = `400 16px ${FONT_REGULAR}`;
+    ctx.fillText(fitText(ctx, e1.username ? `@${e1.username}` : "", hInfoW), hInfoX, topY + 116);
+
+    drawRoundedRect(ctx, hInfoX, topY + 140, 210, 48, 14);
+    ctx.fillStyle = "rgba(251, 191, 36, 0.20)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(251, 191, 36, 0.65)";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    ctx.fillStyle = "#fde047";
+    ctx.font = `bold 24px ${FONT_BOLD}`;
+    ctx.textAlign = "center";
+    ctx.fillText(`${e1.totalPoints.toLocaleString("id-ID")} PTS`, hInfoX + 105, topY + 165);
+
+    drawRoundedRect(ctx, leftX + 22, topY + heroH - 54, leftW - 44, 36, 11);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.10)";
+    ctx.fill();
+    ctx.fillStyle = "#e0f2fe";
+    ctx.font = `600 14.5px ${FONT_SEMIBOLD}`;
+    ctx.textAlign = "center";
+    ctx.fillText(
+      `Chat ${e1.chatMessages}   •   Voice ${formatVoiceHours(e1.voiceMinutes)}   •   Streak ${e1.streakDays} hari`,
+      leftX + leftW / 2,
+      topY + heroH - 36
+    );
+
+    // #2 & #3 Cards
+    const subY = topY + heroH + 16;
+    const subH = 250;
+    const subGap = 16;
+    const subW = (leftW - subGap) / 2;
+
+    const subSlots = [
+      { idx: 1, rank: 2, x: leftX, ring: "#e2e8f0", badgeBg: "#e2e8f0", badgeText: "#0f172a", accent: "#f1f5f9" },
+      { idx: 2, rank: 3, x: leftX + subW + subGap, ring: "#f59e0b", badgeBg: "#f59e0b", badgeText: "#1c1205", accent: "#fdba74" }
     ];
 
-    for (const slot of podiumSlots) {
-      const entry = top10[slot.idx];
-      const { x, y, w, h, avatarR, ring, badgeBg, badgeText, accent, isWinner } = slot;
-
+    for (const sc of subSlots) {
+      const entry = top10[sc.idx];
       ctx.save();
-      drawRoundedRect(ctx, x, y, w, h, 24);
-      ctx.shadowColor = isWinner ? "rgba(251, 191, 36, 0.28)" : "rgba(10, 25, 60, 0.28)";
-      ctx.shadowBlur = isWinner ? 28 : 18;
-      ctx.shadowOffsetY = 8;
-      const cardGrad = ctx.createLinearGradient(x, y, x, y + h);
-      if (isWinner) {
-        cardGrad.addColorStop(0, "rgba(18, 40, 84, 0.66)");
-        cardGrad.addColorStop(1, "rgba(10, 24, 54, 0.78)");
-      } else {
-        cardGrad.addColorStop(0, "rgba(14, 34, 72, 0.56)");
-        cardGrad.addColorStop(1, "rgba(10, 24, 52, 0.70)");
-      }
-      ctx.fillStyle = cardGrad;
+      drawRoundedRect(ctx, sc.x, subY, subW, subH, 22);
+      ctx.fillStyle = "rgba(14, 34, 72, 0.64)";
       ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetY = 0;
-      ctx.strokeStyle = isWinner ? "rgba(251, 191, 36, 0.72)" : "rgba(255, 255, 255, 0.34)";
-      ctx.lineWidth = isWinner ? 2 : 1.2;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.34)";
+      ctx.lineWidth = 1.3;
       ctx.stroke();
       ctx.restore();
 
-      const cx = x + w / 2;
+      const cx = sc.x + subW / 2;
       if (!entry) {
         ctx.fillStyle = "rgba(219, 234, 254, 0.55)";
-        ctx.font = `600 15px "${FONT_SEMIBOLD}"`;
+        ctx.font = `600 16px ${FONT_SEMIBOLD}`;
         ctx.textAlign = "center";
-        ctx.fillText(`#${slot.idx + 1} Kosong`, cx, y + h / 2);
+        ctx.fillText(`#${sc.rank} Kosong`, cx, subY + subH / 2);
         continue;
       }
 
-      const avatarY = y + (isWinner ? 78 : 66);
-      if (isWinner) {
-        drawCrown(ctx, cx, y + 18, 30, "#fbbf24");
-      }
+      drawCircularAvatar(ctx, cx, subY + 58, 36, avatarImages[sc.idx], entry.displayName, sc.idx, sc.ring, 3.2);
 
-      drawCircularAvatar(ctx, cx, avatarY, avatarR, avatarImages[slot.idx], entry.displayName, slot.idx, ring, isWinner ? 4 : 3);
-
-      const rPillW = isWinner ? 54 : 44;
-      const rPillH = 22;
-      drawRoundedRect(ctx, cx - rPillW / 2, avatarY + avatarR - 11, rPillW, rPillH, 11);
-      ctx.fillStyle = badgeBg;
+      drawRoundedRect(ctx, cx - 24, subY + 84, 48, 22, 11);
+      ctx.fillStyle = sc.badgeBg;
       ctx.fill();
-      ctx.fillStyle = badgeText;
-      ctx.font = `bold 12px "${FONT_BOLD}"`;
+      ctx.fillStyle = sc.badgeText;
+      ctx.font = `bold 13px ${FONT_BOLD}`;
       ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(`#${slot.idx + 1}`, cx, avatarY + avatarR);
+      ctx.fillText(`#${sc.rank}`, cx, subY + 95);
 
-      const nameY = avatarY + avatarR + 28;
       ctx.fillStyle = "#ffffff";
-      ctx.font = `bold ${isWinner ? 20 : 18}px "${FONT_BOLD}"`;
-      ctx.fillText(fitText(ctx, entry.displayName, w - 28), cx, nameY);
+      ctx.font = `bold 19px ${FONT_BOLD}`;
+      ctx.fillText(fitText(ctx, entry.displayName, subW - 26), cx, subY + 128);
 
-      ctx.fillStyle = "rgba(203, 224, 255, 0.78)";
-      ctx.font = `400 13px "${FONT_REGULAR}"`;
-      ctx.fillText(fitText(ctx, entry.username ? `@${entry.username}` : "", w - 28), cx, nameY + 21);
+      ctx.fillStyle = "rgba(203, 224, 255, 0.80)";
+      ctx.font = `400 13.5px ${FONT_REGULAR}`;
+      ctx.fillText(fitText(ctx, entry.username ? `@${entry.username}` : "", subW - 26), cx, subY + 150);
 
-      const scoreW = w - 44;
-      const scoreH = 34;
-      const scoreY = y + h - 68;
-      drawRoundedRect(ctx, cx - scoreW / 2, scoreY, scoreW, scoreH, 12);
-      ctx.fillStyle = isWinner ? "rgba(251, 191, 36, 0.22)" : "rgba(255, 255, 255, 0.12)";
+      drawRoundedRect(ctx, sc.x + 24, subY + 168, subW - 48, 36, 11);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
       ctx.fill();
-      ctx.strokeStyle = isWinner ? "rgba(251, 191, 36, 0.55)" : "rgba(255, 255, 255, 0.20)";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
       ctx.lineWidth = 1;
       ctx.stroke();
+      ctx.fillStyle = sc.accent;
+      ctx.font = `bold 19px ${FONT_BOLD}`;
+      ctx.fillText(`${entry.totalPoints.toLocaleString("id-ID")} PTS`, cx, subY + 187);
 
-      ctx.fillStyle = accent;
-      ctx.font = `bold 17px "${FONT_BOLD}"`;
-      ctx.fillText(`${entry.totalPoints.toLocaleString("id-ID")} PTS`, cx, scoreY + scoreH / 2 + 1);
-
-      ctx.fillStyle = "rgba(226, 238, 255, 0.82)";
-      ctx.font = `400 11.5px "${FONT_REGULAR}"`;
+      ctx.fillStyle = "rgba(226, 238, 255, 0.86)";
+      ctx.font = `400 12.5px ${FONT_REGULAR}`;
       ctx.fillText(
-        `Chat ${entry.chatMessages} • VC ${formatVoiceHours(entry.voiceMinutes)} • Strk ${entry.streakDays}d`,
+        `Chat ${entry.chatMessages} • VC ${formatVoiceHours(entry.voiceMinutes)} • ${entry.streakDays}d`,
         cx,
-        y + h - 19
+        subY + 225
       );
     }
 
-    // 5. Ranks #4 - #10
-    const listX = 52;
-    const listY = 492;
-    const listW = W - 104;
-    const rowH = 74;
-    const rowGap = 12;
-    const maxPoints = Math.max(1, top10[0].totalPoints);
+    // 5. RIGHT COLUMN: Ranks #4 - #10
+    const rightX = leftX + leftW + 20;
+    const rightW = W - 46 - rightX;
+    const rowH = 68;
+    const rowGap = 11.3;
 
-    for (let i = 3; i < top10.length; i++) {
+    for (let i = 3; i < 10; i++) {
       const entry = top10[i];
-      const rowY = listY + (i - 3) * (rowH + rowGap);
+      const rowY = topY + (i - 3) * (rowH + rowGap);
 
-      ctx.save();
-      drawRoundedRect(ctx, listX, rowY, listW, rowH, 18);
-      ctx.fillStyle = "rgba(12, 32, 68, 0.50)";
+      drawRoundedRect(ctx, rightX, rowY, rightW, rowH, 16);
+      ctx.fillStyle = entry ? "rgba(12, 32, 68, 0.56)" : "rgba(12, 32, 68, 0.28)";
       ctx.fill();
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+      ctx.strokeStyle = entry ? "rgba(255, 255, 255, 0.28)" : "rgba(255, 255, 255, 0.14)";
       ctx.lineWidth = 1.1;
       ctx.stroke();
-      ctx.restore();
 
-      const rankBoxX = listX + 16;
-      const rankBoxY = rowY + (rowH - 36) / 2;
-      drawRoundedRect(ctx, rankBoxX, rankBoxY, 44, 36, 11);
-      ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+      const rBoxX = rightX + 14;
+      const rBoxY = rowY + (rowH - 38) / 2;
+      drawRoundedRect(ctx, rBoxX, rBoxY, 48, 38, 11);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
       ctx.fill();
-      ctx.fillStyle = "#e0f2fe";
-      ctx.font = `bold 16px "${FONT_BOLD}"`;
+      ctx.fillStyle = entry ? "#ffffff" : "rgba(255, 255, 255, 0.45)";
+      ctx.font = `bold 18px ${FONT_BOLD}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(`#${i + 1}`, rankBoxX + 22, rankBoxY + 19);
+      ctx.fillText(`#${i + 1}`, rBoxX + 24, rBoxY + 19);
 
-      const avX = rankBoxX + 74;
+      if (!entry) {
+        ctx.textAlign = "left";
+        ctx.fillStyle = "rgba(219, 234, 254, 0.45)";
+        ctx.font = `400 15px ${FONT_REGULAR}`;
+        ctx.fillText("Menunggu peserta...", rBoxX + 68, rowY + rowH / 2 + 1);
+        continue;
+      }
+
+      const avX = rBoxX + 78;
       const avY = rowY + rowH / 2;
-      drawCircularAvatar(ctx, avX, avY, 22, avatarImages[i], entry.displayName, i, "rgba(255, 255, 255, 0.55)", 2);
+      drawCircularAvatar(ctx, avX, avY, 22, avatarImages[i], entry.displayName, i, "rgba(255, 255, 255, 0.65)", 2.2);
 
-      const textX = avX + 36;
+      const txtX = avX + 34;
+      const maxNameW = rightW - 285;
       ctx.textAlign = "left";
       ctx.fillStyle = "#ffffff";
-      ctx.font = `bold 17px "${FONT_BOLD}"`;
-      ctx.fillText(fitText(ctx, entry.displayName, 260), textX, rowY + 26);
+      ctx.font = `bold 19px ${FONT_BOLD}`;
+      ctx.fillText(fitText(ctx, entry.displayName, maxNameW), txtX, rowY + 24);
 
-      ctx.fillStyle = "rgba(219, 234, 254, 0.78)";
-      ctx.font = `400 12.5px "${FONT_REGULAR}"`;
+      ctx.fillStyle = "rgba(219, 234, 254, 0.86)";
+      ctx.font = `400 13.5px ${FONT_REGULAR}`;
       ctx.fillText(
         `Chat ${entry.chatMessages}   •   Voice ${formatVoiceHours(entry.voiceMinutes)}   •   Streak ${entry.streakDays} hari`,
-        textX,
-        rowY + 49
+        txtX,
+        rowY + 47
       );
 
-      const barW = 140;
-      const barH = 7;
-      const barX = listX + listW - 295;
-      const barY = rowY + rowH / 2 - barH / 2;
-      drawRoundedRect(ctx, barX, barY, barW, barH, 4);
-      ctx.fillStyle = "rgba(255, 255, 255, 0.15)";
+      const pW = 128;
+      const pH = 40;
+      const pX = rightX + rightW - pW - 14;
+      const pY = rowY + (rowH - pH) / 2;
+      drawRoundedRect(ctx, pX, pY, pW, pH, 12);
+      ctx.fillStyle = "rgba(56, 189, 248, 0.25)";
       ctx.fill();
-
-      const fillW = Math.max(12, Math.round((entry.totalPoints / maxPoints) * barW));
-      drawRoundedRect(ctx, barX, barY, fillW, barH, 4);
-      const barGrad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-      barGrad.addColorStop(0, "#38bdf8");
-      barGrad.addColorStop(1, "#a5f3fc");
-      ctx.fillStyle = barGrad;
-      ctx.fill();
-
-      const ptsW = 122;
-      const ptsH = 38;
-      const ptsX = listX + listW - ptsW - 16;
-      const ptsY = rowY + (rowH - ptsH) / 2;
-      drawRoundedRect(ctx, ptsX, ptsY, ptsW, ptsH, 12);
-      ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
-      ctx.fill();
-      ctx.strokeStyle = "rgba(186, 230, 253, 0.40)";
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(186, 230, 253, 0.45)";
+      ctx.lineWidth = 1.1;
       ctx.stroke();
 
       ctx.fillStyle = "#ffffff";
-      ctx.font = `bold 15.5px "${FONT_BOLD}"`;
+      ctx.font = `bold 18px ${FONT_BOLD}`;
       ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(`${entry.totalPoints.toLocaleString("id-ID")} PTS`, ptsX + ptsW / 2, ptsY + ptsH / 2 + 1);
+      ctx.fillText(`${entry.totalPoints.toLocaleString("id-ID")} PTS`, pX + pW / 2, pY + pH / 2 + 1);
     }
   }
 
-  // 6. Footer Bar
-  const footX = 52;
-  const footW = W - 104;
-  const footY = H - 88;
-  const footH = 44;
-  drawRoundedRect(ctx, footX, footY, footW, footH, 14);
-  ctx.fillStyle = "rgba(10, 26, 56, 0.54)";
-  ctx.fill();
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.25)";
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  drawSparkle(ctx, footX + 24, footY + footH / 2, 6, 0.9);
+  // 6. Clean Footer Strip
+  const footY = H - 46;
   ctx.fillStyle = "rgba(240, 249, 255, 0.90)";
-  ctx.font = `500 13px "${FONT_SEMIBOLD}"`;
+  ctx.font = `600 13.5px ${FONT_SEMIBOLD}`;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText(footerLeft, footX + 40, footY + footH / 2 + 1);
+  ctx.fillText(footerLeft, 46, footY);
 
+  const rightFooter = footerRight || "1 Season = 3 Bulan (Jeda 2 Minggu)  •  Murphy. | path of our own.";
   ctx.textAlign = "right";
-  ctx.fillStyle = "rgba(186, 230, 253, 0.92)";
-  const rightLabel = footerRight || (
-    isSeasonMode
-      ? `Grand MVP • Season ${seasonNumber} (${seasonRangeLabel})`
-      : `S${seasonNumber} • Month ${monthInSeason} (${seasonRangeLabel})`
-  );
-  ctx.fillText(rightLabel, footX + footW - 18, footY + footH / 2 + 1);
+  ctx.fillStyle = "rgba(224, 242, 254, 0.92)";
+  ctx.fillText(rightFooter, W - 46, footY);
 
-  const buffer = await canvas.encode("jpeg", 90);
+  const buffer = await canvas.encode("jpeg", 92);
   return new AttachmentBuilder(buffer, {
     name: "murphy-mvp-leaderboard.jpg"
   });
@@ -522,4 +558,3 @@ module.exports = {
   createMvpLeaderboardCard,
   warmupMvpCardBackground: getBackgroundImage
 };
-
