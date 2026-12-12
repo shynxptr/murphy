@@ -27,11 +27,15 @@ const DONATION_NOTE_INPUT_ID = "donation_note";
 
 const DEFAULT_DONATION_SETTINGS = {
   channelId: "",
-  pingRoleId: "",
+  pingRoleId: "everyone",
   supportUrl: "",
   webhookSecret: "",
   accentColor: "#38bdf8"
 };
+
+function isEveryonePing(guildId, pingRoleId) {
+  return pingRoleId === "everyone" || (Boolean(guildId) && pingRoleId === guildId);
+}
 
 const RECENT_TX_TTL_MS = 24 * 60 * 60 * 1000;
 const recentDonationTxIds = new Map();
@@ -182,7 +186,9 @@ function buildDonationStatusEmbed(guild, client) {
       },
       {
         name: "Role Ping Announce",
-        value: settings.pingRoleId ? `<@&${settings.pingRoleId}>` : "Dimatikan (tidak ping role)",
+        value: isEveryonePing(guild.id, settings.pingRoleId)
+          ? "@everyone"
+          : (settings.pingRoleId ? `<@&${settings.pingRoleId}>` : "Dimatikan (tidak ping role)"),
         inline: true
       },
       {
@@ -512,9 +518,14 @@ async function publishDonationAnnouncement(guild, client, {
     source: isTest ? "test" : source
   });
 
+  const pingEveryone = isEveryonePing(guild.id, settings.pingRoleId);
   const pingParts = [];
-  if (settings.pingRoleId && !isTest) {
-    pingParts.push(`<@&${settings.pingRoleId}>`);
+  if (!isTest) {
+    if (pingEveryone) {
+      pingParts.push("@everyone");
+    } else if (settings.pingRoleId) {
+      pingParts.push(`<@&${settings.pingRoleId}>`);
+    }
   }
 
   const donorDisplay = donorMember ? `<@${donorMember.id}>` : `**${resolvedName.replace(/[@`*_~|<>]/g, "")}**`;
@@ -538,8 +549,8 @@ async function publishDonationAnnouncement(guild, client, {
     files: [cardAttachment],
     components,
     allowedMentions: {
-      parse: [],
-      roles: settings.pingRoleId && !isTest ? [settings.pingRoleId] : [],
+      parse: pingEveryone && !isTest ? ["everyone"] : [],
+      roles: !pingEveryone && settings.pingRoleId && !isTest ? [settings.pingRoleId] : [],
       users: donorMember && !isTest ? [donorMember.id] : []
     }
   }).catch((error) => {
@@ -593,21 +604,23 @@ async function setDonationChannel(interaction) {
 
 async function setDonationPingRole(interaction) {
   const role = interaction.options.getRole("role");
+  const isEveryone = Boolean(role && role.id === interaction.guildId);
+  const nextPingValue = !role ? "" : (isEveryone ? "everyone" : role.id);
 
   updateDonationSettings(interaction.guildId, (current) => ({
     ...current,
-    pingRoleId: role ? role.id : ""
+    pingRoleId: nextPingValue
   }));
 
+  let description = "Ping role saat announce donasi dimatikan.";
+  if (isEveryone) {
+    description = "Tiap announce donasi sekarang akan tag **@everyone**.\n*(Pastikan role bot Murphy punya permission **Mention Everyone** di channel donasi ya.)*";
+  } else if (role) {
+    description = `Tiap announce donasi sekarang akan mention ${role}.`;
+  }
+
   await interaction.reply({
-    embeds: [
-      buildSuccessEmbed(
-        "Role Ping Donasi Diperbarui",
-        role
-          ? `Tiap announce donasi sekarang akan mention ${role}.`
-          : "Ping role saat announce donasi dimatikan."
-      )
-    ],
+    embeds: [buildSuccessEmbed("Role Ping Donasi Diperbarui", description)],
     flags: MessageFlags.Ephemeral
   });
 }

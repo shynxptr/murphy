@@ -77,11 +77,11 @@ const slashData = new SlashCommandBuilder()
   .addSubcommand((subcommand) =>
     subcommand
       .setName("set-role")
-      .setDescription("Atur role yang di-ping saat announce donasi (kosongkan untuk matikan)")
+      .setDescription("Atur ping @everyone atau role tertentu saat announce donasi (kosongkan = mati)")
       .addRoleOption((option) =>
         option
           .setName("role")
-          .setDescription("Role yang akan di-mention saat ada donasi masuk")
+          .setDescription("Pilih @everyone atau role tertentu (kosongkan untuk matikan ping)")
           .setRequired(false)
       )
   )
