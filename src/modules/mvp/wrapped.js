@@ -211,7 +211,17 @@ module.exports = {
     }
 
     const attachment = await buildWrappedAttachment(message.guild, targetMember, client, mode);
-    await message.reply({ files: [attachment] });
+    try {
+      await message.reply({ files: [attachment] });
+    } catch (error) {
+      if (mode === "gif") {
+        console.warn("[Wrapped] GIF upload timed out/failed, falling back to static HD card:", error.message);
+        const fallbackCard = await buildWrappedAttachment(message.guild, targetMember, client, "static");
+        await message.reply({ files: [fallbackCard] });
+      } else {
+        throw error;
+      }
+    }
   },
   async executeSlash(interaction, client) {
     if (!interaction.inGuild()) {
@@ -247,6 +257,16 @@ module.exports = {
 
     await interaction.deferReply();
     const attachment = await buildWrappedAttachment(interaction.guild, targetMember, client, mode);
-    await interaction.editReply({ files: [attachment] });
+    try {
+      await interaction.editReply({ files: [attachment] });
+    } catch (error) {
+      if (mode === "gif") {
+        console.warn("[Wrapped] Slash GIF upload timed out/failed, falling back to static HD card:", error.message);
+        const fallbackCard = await buildWrappedAttachment(interaction.guild, targetMember, client, "static");
+        await interaction.editReply({ files: [fallbackCard] });
+      } else {
+        throw error;
+      }
+    }
   }
 };

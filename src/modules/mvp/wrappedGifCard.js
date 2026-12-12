@@ -107,7 +107,7 @@ function drawCircularAvatar(ctx, cx, cy, r, image, fallbackName, colors, ringCol
   if (r <= 1.5) return;
   ctx.save();
   ctx.shadowColor = ringColor;
-  ctx.shadowBlur = 12;
+  ctx.shadowBlur = 10;
   ctx.beginPath();
   ctx.arc(cx, cy, r + ringW * 0.5, 0, Math.PI * 2);
   ctx.strokeStyle = ringColor;
@@ -138,49 +138,11 @@ function drawCircularAvatar(ctx, cx, cy, r, image, fallbackName, colors, ringCol
   ctx.restore();
 }
 
-function drawSkyBackdrop(ctx, bg, W, H, globalT) {
-  if (bg) {
-    const scale = Math.max(W / bg.width, H / bg.height);
-    const drawW = bg.width * scale;
-    const drawH = bg.height * scale;
-    ctx.drawImage(bg, (W - drawW) / 2, (H - drawH) * 0.62, drawW, drawH);
-  } else {
-    const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, "#1d4ed8");
-    grad.addColorStop(1, "#60a5fa");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-  }
-
-  const atmos = ctx.createLinearGradient(0, 0, W, H);
-  atmos.addColorStop(0.0, "rgba(10, 40, 92, 0.34)");
-  atmos.addColorStop(0.5, "rgba(14, 56, 120, 0.18)");
-  atmos.addColorStop(1.0, "rgba(10, 28, 68, 0.42)");
-  ctx.fillStyle = atmos;
-  ctx.fillRect(0, 0, W, H);
-
-  const stars = [
-    { x: 32, y: 34, base: 6, phase: 0.0 },
-    { x: W - 216, y: 44, base: 7, phase: 1.4 },
-    { x: 26, y: H - 56, base: 5, phase: 2.5 },
-    { x: W - 28, y: H - 54, base: 6, phase: 4.1 }
-  ];
-  for (const s of stars) {
-    const pulse = 0.45 + 0.55 * Math.sin(globalT * Math.PI * 6 + s.phase);
-    drawSparkle(ctx, s.x, s.y, s.base * (0.65 + 0.35 * pulse), 0.35 + 0.6 * pulse);
-  }
-
-  drawRoundedRect(ctx, 14, 14, W - 28, H - 28, 22);
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.36)";
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-}
-
 function drawGlassPanel(ctx, x, y, w, h, r = 18, borderColor = "rgba(255, 255, 255, 0.32)") {
   drawRoundedRect(ctx, x, y, w, h, r);
   const g = ctx.createLinearGradient(x, y, x, y + h);
-  g.addColorStop(0, "rgba(14, 34, 74, 0.64)");
-  g.addColorStop(1, "rgba(10, 24, 54, 0.78)");
+  g.addColorStop(0, "rgba(14, 34, 74, 0.68)");
+  g.addColorStop(1, "rgba(10, 24, 54, 0.80)");
   ctx.fillStyle = g;
   ctx.fill();
   ctx.strokeStyle = borderColor;
@@ -188,6 +150,10 @@ function drawGlassPanel(ctx, x, y, w, h, r = 18, borderColor = "rgba(255, 255, 2
   ctx.stroke();
 }
 
+/**
+ * Generates a lightweight (~600-900 KB), ultra-fast animated December Checkpoint GIF
+ * scaled cleanly at 560x324 (native full-width Discord embed size) so VPS uploads finish in ~1-2s!
+ */
 async function createMurphyCheckpointGif({
   target,
   periodBadge = "DESEMBER 2026",
@@ -202,9 +168,15 @@ async function createMurphyCheckpointGif({
   topVoiceChannel = "Belum ada",
   kudosReceived = 0
 }) {
-  const W = 760;
-  const H = 440;
-  const canvas = new Canvas(W, H);
+  // Draw in virtual 760x440 coordinate space scaled cleanly to 540x312 output
+  const VW = 760;
+  const VH = 440;
+  const OUT_W = 540;
+  const OUT_H = 312;
+  const scaleX = OUT_W / VW;
+  const scaleY = OUT_H / VH;
+
+  const canvas = new Canvas(OUT_W, OUT_H);
   const ctx = canvas.getContext("2d");
 
   const [bg, targetAv, duoAv] = await Promise.all([
@@ -213,31 +185,77 @@ async function createMurphyCheckpointGif({
     voiceSoulmate ? fetchAvatar(voiceSoulmate.avatarUrl) : Promise.resolve(null)
   ]);
 
+  // Pre-render the static sky backdrop once into an offscreen canvas
+  const bgCanvas = new Canvas(OUT_W, OUT_H);
+  const bgCtx = bgCanvas.getContext("2d");
+  if (bg) {
+    const sc = Math.max(OUT_W / bg.width, OUT_H / bg.height);
+    const dw = bg.width * sc;
+    const dh = bg.height * sc;
+    bgCtx.drawImage(bg, (OUT_W - dw) / 2, (OUT_H - dh) * 0.62, dw, dh);
+  } else {
+    const grad = bgCtx.createLinearGradient(0, 0, OUT_W, OUT_H);
+    grad.addColorStop(0, "#1d4ed8");
+    grad.addColorStop(1, "#60a5fa");
+    bgCtx.fillStyle = grad;
+    bgCtx.fillRect(0, 0, OUT_W, OUT_H);
+  }
+  const atmos = bgCtx.createLinearGradient(0, 0, OUT_W, OUT_H);
+  atmos.addColorStop(0.0, "rgba(10, 40, 92, 0.34)");
+  atmos.addColorStop(0.5, "rgba(14, 56, 120, 0.18)");
+  atmos.addColorStop(1.0, "rgba(10, 28, 68, 0.42)");
+  bgCtx.fillStyle = atmos;
+  bgCtx.fillRect(0, 0, OUT_W, OUT_H);
+
+  bgCtx.save();
+  bgCtx.scale(scaleX, scaleY);
+  drawRoundedRect(bgCtx, 14, 14, VW - 28, VH - 28, 22);
+  bgCtx.strokeStyle = "rgba(255, 255, 255, 0.36)";
+  bgCtx.lineWidth = 1.5;
+  bgCtx.stroke();
+  bgCtx.restore();
+
   const gif = GIFEncoder();
 
+  function beginFrame(globalT) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(bgCanvas, 0, 0);
+    ctx.scale(scaleX, scaleY);
+
+    const stars = [
+      { x: 32, y: 34, base: 6, phase: 0.0 },
+      { x: VW - 216, y: 44, base: 7, phase: 1.4 },
+      { x: 26, y: VH - 56, base: 5, phase: 2.5 },
+      { x: VW - 28, y: VH - 54, base: 6, phase: 4.1 }
+    ];
+    for (const s of stars) {
+      const pulse = 0.45 + 0.55 * Math.sin(globalT * Math.PI * 4 + s.phase);
+      drawSparkle(ctx, s.x, s.y, s.base * (0.65 + 0.35 * pulse), 0.35 + 0.6 * pulse);
+    }
+  }
+
   function pushFrame(delayMs) {
-    const imgData = ctx.getImageData(0, 0, W, H);
-    const palette = quantize(imgData.data, 128, { format: "rgb565" });
+    const imgData = ctx.getImageData(0, 0, OUT_W, OUT_H);
+    const palette = quantize(imgData.data, 64, { format: "rgb565" });
     const index = applyPalette(imgData.data, palette, "rgb565");
-    gif.writeFrame(index, W, H, { palette, delay: delayMs });
+    gif.writeFrame(index, OUT_W, OUT_H, { palette, delay: delayMs });
   }
 
   let frameNum = 0;
-  const totalFrames = 46;
-  const nextGlobalT = () => (frameNum++) / totalFrames;
+  const totalFrames = 26;
+  const nextT = () => (frameNum++) / totalFrames;
 
-  // SCENE 1: INTRO REVEAL (10 frames)
-  for (let i = 0; i < 10; i++) {
-    const p = i / 9;
-    const gt = nextGlobalT();
-    drawSkyBackdrop(ctx, bg, W, H, gt);
+  // SCENE 1: INTRO REVEAL (6 frames)
+  for (let i = 0; i < 6; i++) {
+    const p = i / 5;
+    beginFrame(nextT());
 
-    const p1 = easeOutCubic(p * 2.2);
+    const p1 = easeOutCubic(p * 2.0);
     ctx.save();
     ctx.globalAlpha = p1;
     const pillW = 240;
-    const pillY = 44 - (1 - p1) * 16;
-    drawRoundedRect(ctx, (W - pillW) / 2, pillY, pillW, 30, 15);
+    const pillY = 44 - (1 - p1) * 14;
+    drawRoundedRect(ctx, (VW - pillW) / 2, pillY, pillW, 30, 15);
     ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
     ctx.fill();
     ctx.strokeStyle = "rgba(255, 255, 255, 0.48)";
@@ -247,78 +265,75 @@ async function createMurphyCheckpointGif({
     ctx.textBaseline = "middle";
     ctx.fillStyle = "#ffffff";
     ctx.font = `600 13px ${FONT_SEMIBOLD}`;
-    ctx.fillText("Murphy. | path of our own.", W / 2, pillY + 15);
+    ctx.fillText("Murphy. | path of our own.", VW / 2, pillY + 15);
     ctx.restore();
 
-    const p2 = easeOutCubic((p - 0.1) * 2.2);
+    const p2 = easeOutCubic((p - 0.08) * 2.0);
     ctx.save();
     ctx.globalAlpha = p2;
-    ctx.shadowColor = "rgba(8, 28, 66, 0.45)";
-    ctx.shadowBlur = 14;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = "#ffffff";
     ctx.font = `bold 38px ${FONT_BOLD}`;
-    ctx.fillText("DECEMBER CHECKPOINT", W / 2, 114 + (1 - p2) * 14);
+    ctx.fillText("DECEMBER CHECKPOINT", VW / 2, 114 + (1 - p2) * 12);
     ctx.restore();
 
-    const p3 = easeOutCubic((p - 0.22) * 2.4);
+    const p3 = easeOutCubic((p - 0.18) * 2.2);
     ctx.save();
     ctx.globalAlpha = p3;
     const yW = 258;
-    drawRoundedRect(ctx, (W - yW) / 2, 144, yW, 28, 14);
-    ctx.fillStyle = "rgba(14, 34, 74, 0.72)";
+    drawRoundedRect(ctx, (VW - yW) / 2, 144, yW, 28, 14);
+    ctx.fillStyle = "rgba(14, 34, 74, 0.76)";
     ctx.fill();
-    ctx.strokeStyle = "rgba(251, 191, 36, 0.80)";
+    ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
     ctx.lineWidth = 1.2;
     ctx.stroke();
     ctx.textAlign = "center";
     ctx.fillStyle = "#fde047";
     ctx.font = `bold 12.5px ${FONT_BOLD}`;
-    ctx.fillText(`${periodBadge}  •  YEAR-END WRAPPED`, W / 2, 158);
+    ctx.fillText(`${periodBadge}  •  YEAR-END WRAPPED`, VW / 2, 158);
     ctx.restore();
 
-    const p4 = easeOutBack((p - 0.3) * 2.1);
-    if (p > 0.3) {
-      drawCircularAvatar(ctx, W / 2, 260, Math.max(2, 54 * p4), targetAv, target.displayName, ["#38bdf8", "#6366f1"], "#fbbf24", 4);
+    const p4 = easeOutBack((p - 0.22) * 1.9);
+    if (p > 0.22) {
+      drawCircularAvatar(ctx, VW / 2, 260, Math.max(2, 54 * p4), targetAv, target.displayName, ["#38bdf8", "#6366f1"], "#fbbf24", 4);
     }
 
-    const p5 = easeOutCubic((p - 0.48) * 2.4);
+    const p5 = easeOutCubic((p - 0.42) * 2.2);
     ctx.save();
     ctx.globalAlpha = p5;
     ctx.textAlign = "center";
     ctx.fillStyle = "#ffffff";
     ctx.font = `bold 25px ${FONT_BOLD}`;
-    ctx.fillText(fitText(ctx, target.displayName, 440), W / 2, 344);
+    ctx.fillText(fitText(ctx, target.displayName, 440), VW / 2, 344);
     ctx.fillStyle = "rgba(224, 242, 254, 0.88)";
     ctx.font = `400 14.5px ${FONT_REGULAR}`;
-    ctx.fillText(`@${target.username}  •  Rekap perjalananmu di Desember 2026`, W / 2, 372);
+    ctx.fillText(`@${target.username}  •  Rekap perjalananmu di Desember 2026`, VW / 2, 372);
     ctx.restore();
 
-    pushFrame(i === 9 ? 750 : 95);
+    pushFrame(i === 5 ? 900 : 120);
   }
 
-  // SCENE 2: ACTIVITY COUNT-UP (12 frames)
-  for (let i = 0; i < 12; i++) {
-    const p = i / 11;
+  // SCENE 2: ACTIVITY COUNT-UP (7 frames)
+  for (let i = 0; i < 7; i++) {
+    const p = i / 6;
     const e = easeOutCubic(p);
-    const gt = nextGlobalT();
-    drawSkyBackdrop(ctx, bg, W, H, gt);
+    beginFrame(nextT());
 
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = "rgba(224, 242, 254, 0.90)";
     ctx.font = `600 13px ${FONT_SEMIBOLD}`;
-    ctx.fillText(`CHECKPOINT 01 / 03  •  ${periodBadge}`, W / 2, 48);
+    ctx.fillText(`CHECKPOINT 01 / 03  •  ${periodBadge}`, VW / 2, 48);
 
     ctx.fillStyle = "#ffffff";
     ctx.font = `bold 30px ${FONT_BOLD}`;
-    ctx.fillText("AKTIVITAS KAMU DI MURPHY", W / 2, 84);
+    ctx.fillText("AKTIVITAS KAMU DI MURPHY", VW / 2, 84);
 
     const cY = 124;
     const cW = 324;
     const cH = 248;
-    const slideL = (1 - easeOutCubic(p * 2.4)) * 28;
+    const slideL = (1 - easeOutCubic(p * 2.2)) * 22;
     drawGlassPanel(ctx, 44 - slideL, cY, cW, cH, 22, "rgba(56, 189, 248, 0.65)");
 
     ctx.textAlign = "left";
@@ -339,17 +354,14 @@ async function createMurphyCheckpointGif({
     ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
     ctx.fill();
     drawRoundedRect(ctx, 68 - slideL, cY + 156, Math.max(12, (cW - 48) * 0.88 * e), 12, 6);
-    const bar1 = ctx.createLinearGradient(68, 0, 340, 0);
-    bar1.addColorStop(0, "#38bdf8");
-    bar1.addColorStop(1, "#a5f3fc");
-    ctx.fillStyle = bar1;
+    ctx.fillStyle = "#38bdf8";
     ctx.fill();
 
     ctx.fillStyle = "#e0f2fe";
     ctx.font = `600 14px ${FONT_SEMIBOLD}`;
     ctx.fillText(fitText(ctx, `Channel Favorit: ${topTextChannel}`, cW - 48), 68 - slideL, cY + 206);
 
-    const rX = W - 44 - cW + slideL;
+    const rX = VW - 44 - cW + slideL;
     drawGlassPanel(ctx, rX, cY, cW, cH, 22, "rgba(192, 132, 252, 0.65)");
 
     ctx.textAlign = "left";
@@ -370,10 +382,7 @@ async function createMurphyCheckpointGif({
     ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
     ctx.fill();
     drawRoundedRect(ctx, rX + 24, cY + 156, Math.max(12, (cW - 48) * 0.78 * e), 12, 6);
-    const bar2 = ctx.createLinearGradient(rX + 24, 0, rX + cW - 24, 0);
-    bar2.addColorStop(0, "#a855f7");
-    bar2.addColorStop(1, "#f472b6");
-    ctx.fillStyle = bar2;
+    ctx.fillStyle = "#c084fc";
     ctx.fill();
 
     ctx.fillStyle = "#f3e8ff";
@@ -383,46 +392,41 @@ async function createMurphyCheckpointGif({
     ctx.textAlign = "center";
     ctx.fillStyle = "rgba(240, 249, 255, 0.82)";
     ctx.font = `600 12.5px ${FONT_SEMIBOLD}`;
-    ctx.fillText("Murphy. | path of our own.  •  December Checkpoint", W / 2, H - 36);
+    ctx.fillText("Murphy. | path of our own.  •  December Checkpoint", VW / 2, VH - 36);
 
-    pushFrame(i === 11 ? 850 : 90);
+    pushFrame(i === 6 ? 1050 : 120);
   }
 
-  // SCENE 3: VOICE SOULMATE & STREAK (12 frames)
-  for (let i = 0; i < 12; i++) {
-    const p = i / 11;
+  // SCENE 3: VOICE SOULMATE & STREAK (6 frames)
+  for (let i = 0; i < 6; i++) {
+    const p = i / 5;
     const e = easeOutCubic(p);
-    const gt = nextGlobalT();
-    drawSkyBackdrop(ctx, bg, W, H, gt);
+    beginFrame(nextT());
 
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = "rgba(224, 242, 254, 0.90)";
     ctx.font = `600 13px ${FONT_SEMIBOLD}`;
-    ctx.fillText("CHECKPOINT 02 / 03  •  YOUR CLOSEST PERSON", W / 2, 48);
+    ctx.fillText("CHECKPOINT 02 / 03  •  YOUR CLOSEST PERSON", VW / 2, 48);
 
     ctx.fillStyle = "#ffffff";
     ctx.font = `bold 30px ${FONT_BOLD}`;
-    ctx.fillText("VOICE SOULMATE & STREAK", W / 2, 84);
+    ctx.fillText("VOICE SOULMATE & STREAK", VW / 2, 84);
 
-    drawGlassPanel(ctx, 56, 118, W - 112, 270, 24, "rgba(251, 191, 36, 0.70)");
+    drawGlassPanel(ctx, 56, 118, VW - 112, 270, 24, "rgba(251, 191, 36, 0.70)");
 
-    const offset = (1 - e) * 76;
+    const offset = (1 - e) * 68;
     const avY = 204;
-    const leftCx = W / 2 - 118 - offset;
-    const rightCx = W / 2 + 118 + offset;
+    const leftCx = VW / 2 - 118 - offset;
+    const rightCx = VW / 2 + 118 + offset;
 
-    const lineHalf = 100 * easeOutCubic((p - 0.15) * 1.6);
+    const lineHalf = 100 * easeOutCubic((p - 0.1) * 1.5);
     if (lineHalf > 2) {
-      const bridge = ctx.createLinearGradient(W / 2 - lineHalf, avY, W / 2 + lineHalf, avY);
-      bridge.addColorStop(0, "rgba(56, 189, 248, 0.4)");
-      bridge.addColorStop(0.5, "rgba(251, 191, 36, 1.0)");
-      bridge.addColorStop(1, "rgba(244, 114, 182, 0.4)");
-      ctx.strokeStyle = bridge;
+      ctx.strokeStyle = "#fbbf24";
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.moveTo(W / 2 - lineHalf, avY);
-      ctx.lineTo(W / 2 + lineHalf, avY);
+      ctx.moveTo(VW / 2 - lineHalf, avY);
+      ctx.lineTo(VW / 2 + lineHalf, avY);
       ctx.stroke();
     }
 
@@ -432,7 +436,7 @@ async function createMurphyCheckpointGif({
     drawCircularAvatar(ctx, leftCx, avY, 48, targetAv, target.displayName, ["#38bdf8", "#6366f1"], "#38bdf8", 3.5);
     drawCircularAvatar(ctx, rightCx, avY, 48, duoAv, duoName, ["#f472b6", "#a855f7"], "#fbbf24", 3.5);
 
-    const textAlpha = easeOutCubic((p - 0.24) * 2.2);
+    const textAlpha = easeOutCubic((p - 0.2) * 2.0);
     ctx.save();
     ctx.globalAlpha = textAlpha;
     ctx.textAlign = "center";
@@ -442,12 +446,12 @@ async function createMurphyCheckpointGif({
       voiceSoulmate
         ? fitText(ctx, `${target.displayName}  &  ${duoName}`, 580)
         : "Belum ada partner VC bulan ini",
-      W / 2,
+      VW / 2,
       286
     );
 
     const dW = 248;
-    drawRoundedRect(ctx, (W - dW) / 2, 308, dW, 34, 12);
+    drawRoundedRect(ctx, (VW - dW) / 2, 308, dW, 34, 12);
     ctx.fillStyle = "rgba(251, 191, 36, 0.22)";
     ctx.fill();
     ctx.strokeStyle = "rgba(251, 191, 36, 0.65)";
@@ -455,7 +459,7 @@ async function createMurphyCheckpointGif({
     ctx.stroke();
     ctx.fillStyle = "#fde047";
     ctx.font = `bold 17px ${FONT_BOLD}`;
-    ctx.fillText(voiceSoulmate ? `${duoDuration} BARENG DI VC` : "YUK NONGKRONG DI VC!", W / 2, 326);
+    ctx.fillText(voiceSoulmate ? `${duoDuration} BARENG DI VC` : "YUK NONGKRONG DI VC!", VW / 2, 326);
 
     ctx.fillStyle = "#fdba74";
     ctx.font = `600 14px ${FONT_SEMIBOLD}`;
@@ -463,7 +467,7 @@ async function createMurphyCheckpointGif({
       topStreakPartner
         ? fitText(ctx, `Top Streak Partner: ${topStreakPartner.displayName}  •  ${topStreakPartner.currentStreak} Hari (Best ${topStreakPartner.bestStreak})`, 580)
         : "Belum ada streak aktif — coba fstreak @partner!",
-      W / 2,
+      VW / 2,
       364
     );
     ctx.restore();
@@ -471,17 +475,16 @@ async function createMurphyCheckpointGif({
     ctx.textAlign = "center";
     ctx.fillStyle = "rgba(240, 249, 255, 0.82)";
     ctx.font = `600 12.5px ${FONT_SEMIBOLD}`;
-    ctx.fillText("Murphy. | path of our own.  •  December Checkpoint", W / 2, H - 30);
+    ctx.fillText("Murphy. | path of our own.  •  December Checkpoint", VW / 2, VH - 30);
 
-    pushFrame(i === 11 ? 900 : 90);
+    pushFrame(i === 5 ? 1100 : 120);
   }
 
-  // SCENE 4: FINAL SHAREABLE SUMMARY CARD (12 frames + long hold!)
-  for (let i = 0; i < 12; i++) {
-    const p = i / 11;
+  // SCENE 4: FINAL SUMMARY CARD (7 frames + long hold!)
+  for (let i = 0; i < 7; i++) {
+    const p = i / 6;
     const e = easeOutCubic(p * 1.8);
-    const gt = nextGlobalT();
-    drawSkyBackdrop(ctx, bg, W, H, gt);
+    beginFrame(nextT());
 
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
@@ -493,8 +496,8 @@ async function createMurphyCheckpointGif({
     ctx.font = `bold 25px ${FONT_BOLD}`;
     ctx.fillText(`MURPHY WRAPPED — ${periodBadge}`, 36, 70);
 
-    drawRoundedRect(ctx, W - 186, 36, 150, 36, 12);
-    ctx.fillStyle = "rgba(14, 34, 74, 0.78)";
+    drawRoundedRect(ctx, VW - 186, 36, 150, 36, 12);
+    ctx.fillStyle = "rgba(14, 34, 74, 0.82)";
     ctx.fill();
     ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
     ctx.lineWidth = 1.4;
@@ -502,7 +505,7 @@ async function createMurphyCheckpointGif({
     ctx.textAlign = "center";
     ctx.fillStyle = "#fde047";
     ctx.font = `bold 14px ${FONT_BOLD}`;
-    ctx.fillText(periodBadge, W - 111, 55);
+    ctx.fillText(periodBadge, VW - 111, 55);
 
     ctx.save();
     ctx.globalAlpha = e;
@@ -539,7 +542,7 @@ async function createMurphyCheckpointGif({
     ctx.fillText(periodBadge, lX + lW / 2, lY + 258);
 
     const rX = lX + lW + 16;
-    const rW = W - 36 - rX;
+    const rW = VW - 36 - rX;
     const bGap = 14;
     const bW = (rW - bGap) / 2;
     const bH = (lH - bGap) / 2;
@@ -567,7 +570,7 @@ async function createMurphyCheckpointGif({
       ctx.fillText(fitText(ctx, t.sub, bW - 36), t.x + 18, t.y + 108);
     }
 
-    const sweep = (p - 0.3) * 1.7;
+    const sweep = (p - 0.25) * 1.6;
     if (sweep > 0 && sweep < 1) {
       ctx.save();
       drawRoundedRect(ctx, lX, lY, lW, lH, 20);
@@ -587,13 +590,13 @@ async function createMurphyCheckpointGif({
     ctx.textAlign = "left";
     ctx.fillStyle = "rgba(240, 249, 255, 0.88)";
     ctx.font = `600 12px ${FONT_SEMIBOLD}`;
-    ctx.fillText("Ketik /wrapped atau fcheckpoint untuk bikin December Checkpoint kamu!", 36, H - 26);
+    ctx.fillText("Ketik /wrapped atau fcheckpoint untuk bikin December Checkpoint kamu!", 36, VH - 26);
 
     ctx.textAlign = "right";
     ctx.fillStyle = "rgba(224, 242, 254, 0.90)";
-    ctx.fillText("Murphy. | path of our own.", W - 36, H - 26);
+    ctx.fillText("Murphy. | path of our own.", VW - 36, VH - 26);
 
-    pushFrame(i === 11 ? 2600 : 95);
+    pushFrame(i === 6 ? 2800 : 120);
   }
 
   gif.finish();

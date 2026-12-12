@@ -13,6 +13,9 @@ function createBotClient() {
       GatewayIntentBits.MessageContent
     ],
     partials: [Partials.Channel, Partials.Message],
+    rest: {
+      timeout: 45_000
+    },
     sweepers: {
       ...Options.DefaultSweeperSettings,
       messages: {
