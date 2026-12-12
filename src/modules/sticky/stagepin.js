@@ -19,6 +19,7 @@ const {
   deleteStickyMessage,
   getDefaultCooldownForChannel,
   hasStickyPermission,
+  isImageAttachment,
   isSupportedStickyChannel,
   listStickyNotes,
   normalizeDisplayMode,
@@ -37,13 +38,13 @@ const STAGE_CHANNEL_TYPES = [
 
 const slashData = new SlashCommandBuilder()
   .setName("stagepin")
-  .setDescription("Pasang pinned chat yang selalu menempel di bawah chat Stage / Voice")
+  .setDescription("Pasang pinned chat / gambar yang selalu menempel di bawah chat Stage")
   .setDMPermission(false)
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
   .addSubcommand((subcommand) =>
     subcommand
       .setName("set")
-      .setDescription("Pasang / ganti pinned chat di Stage (isi pesan langsung atau kosongkan untuk modal)")
+      .setDescription("Pasang / ganti pinned chat & gambar di Stage")
       .addChannelOption((option) =>
         option
           .setName("stage")
@@ -51,10 +52,16 @@ const slashData = new SlashCommandBuilder()
           .addChannelTypes(...STAGE_CHANNEL_TYPES)
           .setRequired(false)
       )
+      .addAttachmentOption((option) =>
+        option
+          .setName("gambar")
+          .setDescription("Upload gambar / poster / QRIS untuk di-pin (opsional, bisa tanpa teks)")
+          .setRequired(false)
+      )
       .addStringOption((option) =>
         option
           .setName("pesan")
-          .setDescription("Isi pesan pinned chat instan (kosongkan jika ingin tulis lewat form/multi-baris)")
+          .setDescription("Isi teks pinned chat (opsional; kosongkan pesan & gambar untuk buka form modal)")
           .setMaxLength(1800)
           .setRequired(false)
       )
@@ -63,6 +70,13 @@ const slashData = new SlashCommandBuilder()
           .setName("judul")
           .setDescription("Judul pinned chat (opsional, default: Stage Pinned Chat)")
           .setMaxLength(100)
+          .setRequired(false)
+      )
+      .addStringOption((option) =>
+        option
+          .setName("gambar_url")
+          .setDescription("Atau tempel link gambar langsung https://... (opsional)")
+          .setMaxLength(500)
           .setRequired(false)
       )
       .addStringOption((option) =>
@@ -87,12 +101,24 @@ const slashData = new SlashCommandBuilder()
   .addSubcommand((subcommand) =>
     subcommand
       .setName("edit")
-      .setDescription("Edit isi pinned chat Stage yang sedang aktif")
+      .setDescription("Edit isi atau gambar pinned chat Stage yang sedang aktif")
       .addChannelOption((option) =>
         option
           .setName("stage")
           .setDescription("Channel Stage target (kosongkan = channel saat ini)")
           .addChannelTypes(...STAGE_CHANNEL_TYPES)
+          .setRequired(false)
+      )
+      .addAttachmentOption((option) =>
+        option
+          .setName("gambar")
+          .setDescription("Upload gambar baru untuk mengganti gambar lama (opsional)")
+          .setRequired(false)
+      )
+      .addBooleanOption((option) =>
+        option
+          .setName("hapus_gambar")
+          .setDescription("Hapus gambar yang sedang terpasang")
           .setRequired(false)
       )
       .addStringOption((option) =>
@@ -147,9 +173,9 @@ const slashData = new SlashCommandBuilder()
 module.exports = {
   name: "stagepin",
   aliases: ["pinchat", "pinstage", "stagechat"],
-  description: "Pasang/matikan pinned chat yang selalu menempel di bawah chat Stage.",
+  description: "Pasang/matikan pinned chat atau gambar yang selalu menempel di bawah chat Stage.",
   category: "admin",
-  usage: "stagepin <isi pesan> | stagepin off",
+  usage: "stagepin [isi pesan] [+ attach gambar] | stagepin off",
   slashData,
   async execute(message, args, client) {
     if (!message.guild) return;
@@ -166,12 +192,13 @@ module.exports = {
 
     const rawText = args.join(" ").trim();
     const firstWord = (args[0] || "").toLowerCase();
+    const imageAttachment = message.attachments.find((att) => isImageAttachment(att)) || null;
 
-    // Tampilkan status jika tanpa argumen
-    if (!rawText) {
+    // Tampilkan status jika tanpa argumen DAN tanpa gambar
+    if (!rawText && !imageAttachment) {
       const current = getSticky(message.guild.id, message.channel.id);
       if (!current) {
-        await message.reply("Belum ada pinned chat aktif di channel ini.\nPakai `fstagepin <isi pesan>` untuk pasang, atau `/stagepin set` untuk form lengkap.");
+        await message.reply("Belum ada pinned chat aktif di channel ini.\nPakai `fstagepin <isi pesan>` (bisa sekalian lampirkan gambar!), atau `/stagepin set`.");
         return;
       }
       await message.reply(
@@ -181,13 +208,13 @@ module.exports = {
     }
 
     // Matikan pinned chat
-    if (["off", "hapus", "remove", "stop", "clear", "mati"].includes(firstWord) && args.length === 1) {
+    if (!imageAttachment && ["off", "hapus", "remove", "stop", "clear", "mati"].includes(firstWord) && args.length === 1) {
       const removed = deleteSticky(message.guild.id, message.channel.id);
       if (!removed) {
         await message.reply("Tidak ada pinned chat aktif di channel ini.");
         return;
       }
-      await deleteStickyMessage(client, removed);
+      await deleteStickyMessage(client, removed, { removeLocalImage: true });
       const reply = await message.reply("Pinned chat di channel ini sudah dimatikan & dihapus.").catch(() => null);
       if (reply) {
         setTimeout(() => reply.delete().catch(() => null), 8000);
@@ -195,11 +222,7 @@ module.exports = {
       return;
     }
 
-    // Hapus pesan perintah agar chat Stage tetap rapi
-    if (message.deletable) {
-      await message.delete().catch(() => null);
-    }
-
+    // Simpan gambar lokal DULU sebelum menghapus pesan command agar URL attachment tidak kedaluwarsa!
     const result = await saveAndPublishSticky({
       client,
       guildId: message.guild.id,
@@ -207,11 +230,16 @@ module.exports = {
       userId: message.author.id,
       title: message.channel.type === ChannelType.GuildStageVoice ? DEFAULT_STAGE_TITLE : undefined,
       content: rawText,
-      cooldownSeconds: getDefaultCooldownForChannel(message.channel)
+      cooldownSeconds: getDefaultCooldownForChannel(message.channel),
+      imageAttachment
     }).catch((error) => ({
       ok: false,
       reason: error.message
     }));
+
+    if (message.deletable) {
+      await message.delete().catch(() => null);
+    }
 
     if (!result.ok) {
       const errMsg = await message.channel.send(result.reason || "Gagal memasang pinned chat.").catch(() => null);
@@ -264,21 +292,71 @@ module.exports = {
     }
 
     if (subcommand === "edit") {
-      await openStickyEditModal(interaction, {
+      const gambar = interaction.options.getAttachment("gambar");
+      const clearImage = Boolean(interaction.options.getBoolean("hapus_gambar"));
+
+      if (!gambar && !clearImage) {
+        await openStickyEditModal(interaction, {
+          channel: targetChannel,
+          cooldownSeconds: interaction.options.getInteger("cooldown"),
+          displayMode: interaction.options.getString("tampilan")
+        });
+        return;
+      }
+
+      const existing = getSticky(interaction.guildId, targetChannel.id);
+      if (!existing) {
+        await interaction.reply({
+          embeds: [buildErrorEmbed(`Belum ada pinned chat aktif di ${targetChannel}.`)],
+          flags: MessageFlags.Ephemeral
+        });
+        return;
+      }
+
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+      const result = await saveAndPublishSticky({
+        client,
+        guildId: interaction.guildId,
         channel: targetChannel,
+        userId: interaction.user.id,
         cooldownSeconds: interaction.options.getInteger("cooldown"),
-        displayMode: interaction.options.getString("tampilan")
+        displayMode: interaction.options.getString("tampilan") || existing.displayMode,
+        imageAttachment: gambar,
+        clearImage
+      }).catch((error) => ({
+        ok: false,
+        reason: error.message
+      }));
+
+      if (!result.ok) {
+        await interaction.editReply({
+          embeds: [buildErrorEmbed(result.reason || "Gagal memperbarui gambar Stage pinned chat.")]
+        });
+        return;
+      }
+
+      await interaction.editReply({
+        embeds: [
+          buildSuccessEmbed(
+            "Stage Pinned Chat Diperbarui",
+            clearImage
+              ? `Gambar pada pinned chat di ${targetChannel} berhasil dihapus.`
+              : `Gambar pada pinned chat di ${targetChannel} berhasil diperbarui!`
+          )
+        ]
       });
       return;
     }
 
     // subcommand === "set"
     const instantMessage = interaction.options.getString("pesan")?.trim() || "";
+    const gambar = interaction.options.getAttachment("gambar");
+    const gambarUrl = interaction.options.getString("gambar_url")?.trim() || "";
     const cooldownOption = interaction.options.getInteger("cooldown");
     const displayMode = normalizeDisplayMode(interaction.options.getString("tampilan") || "embed");
 
-    // Kalau opsi "pesan" kosong -> buka Modal supaya bisa tulis multi-baris!
-    if (!instantMessage) {
+    // Jika pesan, gambar, dan gambar_url semua kosong -> buka Modal multi-baris!
+    if (!instantMessage && !gambar && !gambarUrl) {
       await openStickyCreateModal(interaction, {
         channel: targetChannel,
         cooldownSeconds: cooldownOption,
@@ -300,7 +378,9 @@ module.exports = {
       title,
       content: instantMessage,
       cooldownSeconds,
-      displayMode
+      displayMode,
+      imageAttachment: gambar,
+      imageUrl: gambarUrl || undefined
     }).catch((error) => ({
       ok: false,
       reason: error.message
@@ -317,7 +397,7 @@ module.exports = {
       embeds: [
         buildSuccessEmbed(
           "Stage Pinned Chat Aktif",
-          `Pinned chat di ${targetChannel} sudah aktif (cooldown \`${cooldownSeconds}s\`, tampilan: \`${displayMode === "plain" ? "Teks Simpel" : "Embed"}\`).\nBot akan otomatis menjaga pesan ini tetap di bagian paling bawah chat Stage!`
+          `Pinned chat${gambar || gambarUrl ? " + 🖼️ gambar" : ""} di ${targetChannel} sudah aktif (cooldown \`${cooldownSeconds}s\`, tampilan: \`${displayMode === "plain" ? "Teks Simpel" : "Embed"}\`).\nBot akan otomatis menjaga pesan ini tetap di bagian paling bawah chat Stage!`
         )
       ]
     });

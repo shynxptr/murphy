@@ -1,5 +1,8 @@
+const fs = require("node:fs");
+const path = require("node:path");
 const {
   ActionRowBuilder,
+  AttachmentBuilder,
   ChannelType,
   EmbedBuilder,
   MessageFlags,
@@ -15,6 +18,10 @@ const {
   listStickies,
   upsertSticky
 } = require("../../services/stickyStore");
+
+const STICKY_IMAGES_DIR = path.join(__dirname, "..", "..", "..", "data", "sticky-images");
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const ALLOWED_IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 
 const DEFAULT_STICKY_TITLE = "Murphy Pinned Chat";
 const DEFAULT_STAGE_TITLE = "Stage Pinned Chat";
@@ -71,6 +78,84 @@ function normalizeDisplayMode(raw) {
   return String(raw || "embed").toLowerCase() === "plain" ? "plain" : "embed";
 }
 
+function isValidHttpUrl(raw) {
+  try {
+    const parsed = new URL(String(raw || "").trim());
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function extractImageExt(attachment) {
+  const ct = String(attachment?.contentType || "").toLowerCase();
+  if (ct.includes("gif")) return ".gif";
+  if (ct.includes("webp")) return ".webp";
+  if (ct.includes("jpeg") || ct.includes("jpg")) return ".jpg";
+  if (ct.includes("png")) return ".png";
+
+  const ext = path.extname(String(attachment?.name || "").split("?")[0]).toLowerCase();
+  if (ALLOWED_IMAGE_EXTS.has(ext)) {
+    return ext === ".jpeg" ? ".jpg" : ext;
+  }
+  return "";
+}
+
+function isImageAttachment(attachment) {
+  if (!attachment?.url) return false;
+  if (String(attachment.contentType || "").toLowerCase().startsWith("image/")) {
+    return true;
+  }
+  return Boolean(extractImageExt(attachment));
+}
+
+function removeLocalStickyImage(imagePath) {
+  if (!imagePath) return;
+  try {
+    const resolved = path.resolve(imagePath);
+    const root = path.resolve(STICKY_IMAGES_DIR);
+    if (resolved.startsWith(root) && fs.existsSync(resolved)) {
+      fs.unlinkSync(resolved);
+    }
+  } catch (err) {
+    console.warn("[Sticky] Failed to remove local image:", err.message);
+  }
+}
+
+async function saveAttachmentImageLocally(guildId, channelId, attachment) {
+  if (!isImageAttachment(attachment)) {
+    throw new Error("File harus berupa gambar (PNG, JPG, WEBP, atau GIF).");
+  }
+
+  if (attachment.size && attachment.size > MAX_IMAGE_BYTES) {
+    throw new Error("Ukuran gambar terlalu besar (maksimal 8 MB).");
+  }
+
+  const ext = extractImageExt(attachment) || ".png";
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15_000);
+
+  try {
+    const res = await fetch(attachment.url, { signal: controller.signal });
+    if (!res.ok) {
+      throw new Error(`Gagal mengunduh gambar (HTTP ${res.status}).`);
+    }
+
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (!buffer.length || buffer.length > MAX_IMAGE_BYTES) {
+      throw new Error("Ukuran gambar tidak valid atau melebihi 8 MB.");
+    }
+
+    fs.mkdirSync(STICKY_IMAGES_DIR, { recursive: true });
+    const fileName = `${guildId}-${channelId}-${Date.now()}${ext}`;
+    const targetPath = path.join(STICKY_IMAGES_DIR, fileName);
+    fs.writeFileSync(targetPath, buffer);
+    return targetPath;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 function hasStickyPermission(member) {
   return Boolean(
     member?.permissions?.has(PermissionFlagsBits.ManageMessages)
@@ -88,7 +173,29 @@ function clearPendingBumpTimer(guildId, channelId) {
   }
 }
 
-function buildStickyEmbed(guild, sticky, channel = null) {
+function resolveStickyImagePayload(sticky) {
+  if (sticky?.imagePath && fs.existsSync(sticky.imagePath)) {
+    const ext = path.extname(sticky.imagePath) || ".png";
+    const fileName = `murphy-pinned${ext}`;
+    return {
+      file: new AttachmentBuilder(sticky.imagePath, { name: fileName }),
+      embedUrl: `attachment://${fileName}`,
+      rawUrl: ""
+    };
+  }
+
+  if (sticky?.imageUrl && isValidHttpUrl(sticky.imageUrl)) {
+    return {
+      file: null,
+      embedUrl: sticky.imageUrl,
+      rawUrl: sticky.imageUrl
+    };
+  }
+
+  return { file: null, embedUrl: "", rawUrl: "" };
+}
+
+function buildStickyEmbed(guild, sticky, channel = null, imageEmbedUrl = "") {
   const iconURL = guild.iconURL({
     extension: "png",
     forceStatic: true,
@@ -100,38 +207,56 @@ function buildStickyEmbed(guild, sticky, channel = null) {
   const fallbackTitle = isStage ? DEFAULT_STAGE_TITLE : DEFAULT_STICKY_TITLE;
   const displayTitle = sticky.title || fallbackTitle;
 
-  return new EmbedBuilder()
+  const embed = new EmbedBuilder()
     .setColor("#38bdf8")
     .setAuthor({
       name: isStage ? "📌 Stage Pinned Chat" : "📌 Murphy Pinned Chat",
       iconURL: iconURL || undefined
     })
     .setTitle(displayTitle)
-    .setDescription(sticky.content)
     .setFooter({
       text: `Murphy. | path of our own. • Auto-stay ${sticky.cooldownSeconds}s`,
       iconURL: iconURL || undefined
     })
     .setTimestamp();
+
+  if (sticky.content && String(sticky.content).trim()) {
+    embed.setDescription(String(sticky.content).trim());
+  }
+
+  if (imageEmbedUrl) {
+    embed.setImage(imageEmbedUrl);
+  }
+
+  return embed;
 }
 
 function buildStickyMessagePayload(guild, sticky, channel = null) {
+  const img = resolveStickyImagePayload(sticky);
+
   if (normalizeDisplayMode(sticky.displayMode) === "plain") {
     const isStage = sticky.channelType === ChannelType.GuildStageVoice
       || channel?.type === ChannelType.GuildStageVoice;
     const title = String(sticky.title || "").trim();
+    const text = String(sticky.content || "").trim();
     const header = title
       ? `📌 **${title}**`
       : (isStage ? "📌 **Stage Pinned Chat**" : "📌 **Pinned Chat**");
 
+    const parts = [header];
+    if (text) parts.push(text);
+    if (!img.file && img.rawUrl) parts.push(img.rawUrl);
+
     return {
-      content: `${header}\n${sticky.content}`.slice(0, 2000),
+      content: parts.join("\n").slice(0, 2000),
+      files: img.file ? [img.file] : [],
       allowedMentions: { parse: [] }
     };
   }
 
   return {
-    embeds: [buildStickyEmbed(guild, sticky, channel)],
+    embeds: [buildStickyEmbed(guild, sticky, channel, img.embedUrl)],
+    files: img.file ? [img.file] : [],
     allowedMentions: { parse: [] }
   };
 }
@@ -171,10 +296,11 @@ function buildStickyListEmbed(guild, entries, heading = "Daftar Pinned / Sticky 
   embed.setDescription(entries.map((entry) => {
     const modeLabel = normalizeDisplayMode(entry.displayMode) === "plain" ? "Teks Simpel" : "Embed";
     const typeTag = entry.channelType === ChannelType.GuildStageVoice ? " *(Stage)*" : "";
+    const hasImage = Boolean((entry.imagePath && fs.existsSync(entry.imagePath)) || entry.imageUrl);
     return [
       `**<#${entry.channelId}>**${typeTag}`,
       `Judul: ${entry.title || DEFAULT_STICKY_TITLE}`,
-      `Mode: \`${modeLabel}\` • Cooldown: \`${entry.cooldownSeconds}s\``,
+      `Mode: \`${modeLabel}\` • Cooldown: \`${entry.cooldownSeconds}s\`${hasImage ? " • 🖼️ Gambar aktif" : ""}`,
       `Status: ${entry.messageId ? "aktif" : "belum terkirim"}`
     ].join("\n");
   }).join("\n\n"));
@@ -202,16 +328,26 @@ function buildStickyModal(customId, existing = null, isStage = false) {
 
   const contentInput = new TextInputBuilder()
     .setCustomId("content")
-    .setLabel("Isi Pesan Pinned Chat")
+    .setLabel("Isi Pesan Pinned Chat (boleh kosong jika ada gambar)")
     .setPlaceholder("Tulis aturan, topik stage, link request, dll...")
     .setStyle(TextInputStyle.Paragraph)
-    .setRequired(true)
+    .setRequired(false)
     .setMaxLength(1800)
     .setValue(existing?.content || "");
 
+  const imageUrlInput = new TextInputBuilder()
+    .setCustomId("image_url")
+    .setLabel("Link Gambar (opsional, https://...)")
+    .setPlaceholder("Kosongkan jika tidak pakai link gambar")
+    .setStyle(TextInputStyle.Short)
+    .setRequired(false)
+    .setMaxLength(500)
+    .setValue(existing?.imageUrl || "");
+
   modal.addComponents(
     new ActionRowBuilder().addComponents(titleInput),
-    new ActionRowBuilder().addComponents(contentInput)
+    new ActionRowBuilder().addComponents(contentInput),
+    new ActionRowBuilder().addComponents(imageUrlInput)
   );
 
   return modal;
@@ -240,12 +376,16 @@ function parseModalId(customId) {
   };
 }
 
-async function deleteStickyMessage(client, sticky) {
+async function deleteStickyMessage(client, sticky, options = {}) {
   if (!sticky?.guildId || !sticky?.channelId) {
     return;
   }
 
   clearPendingBumpTimer(sticky.guildId, sticky.channelId);
+
+  if (options.removeLocalImage !== false && sticky.imagePath) {
+    removeLocalStickyImage(sticky.imagePath);
+  }
 
   if (!sticky.messageId) {
     return;
@@ -342,7 +482,6 @@ async function refreshStickyMessage(client, sticky, options = {}) {
       };
     }
 
-    // Jika pesan sticky sudah menjadi pesan paling bawah di channel, tidak perlu hapus & kirim ulang
     if (!options.force && options.skipIfLast && latest.messageId && channel.lastMessageId === latest.messageId) {
       return {
         ok: true,
@@ -360,7 +499,7 @@ async function refreshStickyMessage(client, sticky, options = {}) {
 
     const payload = buildStickyMessagePayload(guild, latest, channel);
     const sent = await channel.send(payload).catch((error) => {
-      throw new Error(error.message || "Gagal mengirim pinned chat. Cek izin Send Messages & Embed Links bot di channel tersebut.");
+      throw new Error(error.message || "Gagal mengirim pinned chat. Cek izin Send Messages, Embed Links & Attach Files bot di channel tersebut.");
     });
 
     const updated = upsertSticky(latest.guildId, latest.channelId, {
@@ -392,7 +531,10 @@ async function saveAndPublishSticky({
   title,
   content,
   cooldownSeconds,
-  displayMode
+  displayMode,
+  imageAttachment = null,
+  imageUrl = undefined,
+  clearImage = false
 }) {
   const current = getSticky(guildId, channel.id);
   const defaultTitle = channel.type === ChannelType.GuildStageVoice
@@ -404,9 +546,44 @@ async function saveAndPublishSticky({
   );
   const resolvedMode = normalizeDisplayMode(displayMode || current?.displayMode || "embed");
 
+  let nextImagePath = current?.imagePath || "";
+  let nextImageUrl = current?.imageUrl || "";
+
+  if (clearImage) {
+    if (nextImagePath) removeLocalStickyImage(nextImagePath);
+    nextImagePath = "";
+    nextImageUrl = "";
+  } else if (imageAttachment) {
+    const savedPath = await saveAttachmentImageLocally(guildId, channel.id, imageAttachment);
+    if (nextImagePath && nextImagePath !== savedPath) {
+      removeLocalStickyImage(nextImagePath);
+    }
+    nextImagePath = savedPath;
+    nextImageUrl = "";
+  } else if (typeof imageUrl === "string" && imageUrl.trim()) {
+    const cleanUrl = imageUrl.trim();
+    if (!isValidHttpUrl(cleanUrl)) {
+      throw new Error("Link gambar tidak valid. Pastikan diawali `https://`.");
+    }
+    if (nextImagePath) removeLocalStickyImage(nextImagePath);
+    nextImagePath = "";
+    nextImageUrl = cleanUrl;
+  }
+
+  const resolvedContent = typeof content === "string"
+    ? content.trim()
+    : (current?.content || "");
+
+  const hasImage = Boolean((nextImagePath && fs.existsSync(nextImagePath)) || nextImageUrl);
+  if (!resolvedContent && !hasImage) {
+    throw new Error("Isi pesan atau gambar tidak boleh keduanya kosong.");
+  }
+
   upsertSticky(guildId, channel.id, {
     title: String(title || "").trim() || current?.title || defaultTitle,
-    content: String(content || "").trim(),
+    content: resolvedContent,
+    imagePath: nextImagePath,
+    imageUrl: nextImageUrl,
     channelType: channel.type,
     displayMode: resolvedMode,
     cooldownSeconds: resolvedCooldown,
@@ -485,7 +662,7 @@ async function removeStickyNote(interaction, client, options = {}) {
     return;
   }
 
-  await deleteStickyMessage(client, sticky);
+  await deleteStickyMessage(client, sticky, { removeLocalImage: true });
 
   await interaction.reply({
     embeds: [buildSuccessEmbed("Pinned Chat Dihapus", `Pinned / sticky chat di ${channel} berhasil dimatikan dan dihapus.`)],
@@ -579,18 +756,12 @@ async function handleStickyModalSubmit(interaction, client) {
     return true;
   }
 
-  const content = interaction.fields.getTextInputValue("content")?.trim();
+  const content = interaction.fields.getTextInputValue("content")?.trim() || "";
+  const rawImageUrl = interaction.fields.getTextInputValue("image_url")?.trim() || "";
   const defaultTitle = channel.type === ChannelType.GuildStageVoice
     ? DEFAULT_STAGE_TITLE
     : DEFAULT_STICKY_TITLE;
   const title = interaction.fields.getTextInputValue("title")?.trim() || defaultTitle;
-
-  if (!content) {
-    await interaction.editReply({
-      embeds: [buildErrorEmbed("Isi pinned chat tidak boleh kosong.")]
-    }).catch(() => null);
-    return true;
-  }
 
   const current = getSticky(interaction.guildId, channel.id);
 
@@ -609,7 +780,8 @@ async function handleStickyModalSubmit(interaction, client) {
     title,
     content,
     cooldownSeconds: meta.cooldownSeconds,
-    displayMode: meta.displayMode
+    displayMode: meta.displayMode,
+    imageUrl: rawImageUrl || undefined
   }).catch((error) => ({
     ok: false,
     reason: error.message
@@ -661,18 +833,31 @@ async function handleStickyMessage(message, client) {
 
 const slashData = new SlashCommandBuilder()
   .setName("sticky")
-  .setDescription("Kelola pinned / sticky chat (support Text, Stage, & Voice chat)")
+  .setDescription("Kelola pinned / sticky chat (support Text, Stage, Voice & gambar)")
   .setDMPermission(false)
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
   .addSubcommand((subcommand) =>
     subcommand
       .setName("create")
-      .setDescription("Buat pinned / sticky chat di channel ini atau channel pilihan")
+      .setDescription("Buat pinned / sticky chat (bisa teks dan/atau gambar)")
       .addChannelOption((option) =>
         option
           .setName("channel")
           .setDescription("Channel target (kosongkan = channel saat ini; support Stage & Voice)")
           .addChannelTypes(...SUPPORTED_STICKY_CHANNEL_TYPES)
+          .setRequired(false)
+      )
+      .addAttachmentOption((option) =>
+        option
+          .setName("gambar")
+          .setDescription("Upload gambar/poster/banner untuk di-pin (opsional)")
+          .setRequired(false)
+      )
+      .addStringOption((option) =>
+        option
+          .setName("pesan")
+          .setDescription("Isi teks singkat (opsional; kosongkan keduanya untuk buka form modal)")
+          .setMaxLength(1800)
           .setRequired(false)
       )
       .addIntegerOption((option) =>
@@ -703,6 +888,18 @@ const slashData = new SlashCommandBuilder()
           .setName("channel")
           .setDescription("Channel target (kosongkan = channel saat ini)")
           .addChannelTypes(...SUPPORTED_STICKY_CHANNEL_TYPES)
+          .setRequired(false)
+      )
+      .addAttachmentOption((option) =>
+        option
+          .setName("gambar")
+          .setDescription("Ganti gambar pinned chat (opsional)")
+          .setRequired(false)
+      )
+      .addBooleanOption((option) =>
+        option
+          .setName("hapus_gambar")
+          .setDescription("Hapus gambar yang terpasang sekarang")
           .setRequired(false)
       )
       .addIntegerOption((option) =>
@@ -774,12 +971,85 @@ async function executeSlash(interaction, client) {
   const subcommand = interaction.options.getSubcommand();
 
   if (subcommand === "create") {
-    await openStickyCreateModal(interaction);
+    const channel = interaction.options.getChannel("channel") || interaction.channel;
+    const gambar = interaction.options.getAttachment("gambar");
+    const pesan = interaction.options.getString("pesan")?.trim() || "";
+
+    if (!gambar && !pesan) {
+      await openStickyCreateModal(interaction);
+      return;
+    }
+
+    if (!isSupportedStickyChannel(channel)) {
+      await interaction.reply({
+        embeds: [buildErrorEmbed("Channel target tidak mendukung pinned / sticky chat.")],
+        flags: MessageFlags.Ephemeral
+      });
+      return;
+    }
+
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const result = await saveAndPublishSticky({
+      client,
+      guildId: interaction.guildId,
+      channel,
+      userId: interaction.user.id,
+      content: pesan,
+      cooldownSeconds: interaction.options.getInteger("cooldown_seconds"),
+      displayMode: interaction.options.getString("tampilan") || "embed",
+      imageAttachment: gambar
+    }).catch((err) => ({ ok: false, reason: err.message }));
+
+    if (!result.ok) {
+      await interaction.editReply({ embeds: [buildErrorEmbed(result.reason || "Gagal membuat pinned chat.")] });
+      return;
+    }
+
+    await interaction.editReply({
+      embeds: [buildSuccessEmbed("Pinned Chat Aktif", `Pinned chat ${gambar ? "+ gambar " : ""}di ${channel} sudah aktif!`)]
+    });
     return;
   }
 
   if (subcommand === "edit") {
-    await openStickyEditModal(interaction);
+    const channel = interaction.options.getChannel("channel") || interaction.channel;
+    const gambar = interaction.options.getAttachment("gambar");
+    const clearImage = Boolean(interaction.options.getBoolean("hapus_gambar"));
+
+    if (!gambar && !clearImage) {
+      await openStickyEditModal(interaction);
+      return;
+    }
+
+    const existing = channel ? getSticky(interaction.guildId, channel.id) : null;
+    if (!existing) {
+      await interaction.reply({
+        embeds: [buildErrorEmbed(`Belum ada pinned / sticky chat aktif di ${channel || "channel ini"}.`)],
+        flags: MessageFlags.Ephemeral
+      });
+      return;
+    }
+
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const result = await saveAndPublishSticky({
+      client,
+      guildId: interaction.guildId,
+      channel,
+      userId: interaction.user.id,
+      cooldownSeconds: interaction.options.getInteger("cooldown_seconds"),
+      displayMode: interaction.options.getString("tampilan") || existing.displayMode,
+      imageAttachment: gambar,
+      clearImage
+    }).catch((err) => ({ ok: false, reason: err.message }));
+
+    if (!result.ok) {
+      await interaction.editReply({ embeds: [buildErrorEmbed(result.reason || "Gagal memperbarui pinned chat.")] });
+      return;
+    }
+
+    await interaction.editReply({
+      embeds: [buildSuccessEmbed("Pinned Chat Diperbarui", `Gambar pinned chat di ${channel} berhasil diperbarui!`)]
+    });
     return;
   }
 
@@ -816,6 +1086,7 @@ module.exports = {
   handleStickyMessage,
   handleStickyModalSubmit,
   hasStickyPermission,
+  isImageAttachment,
   isStageOrVoiceChannel,
   isSupportedStickyChannel,
   listStickyNotes,
