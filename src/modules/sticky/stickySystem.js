@@ -2,6 +2,7 @@ const {
   ActionRowBuilder,
   ChannelType,
   EmbedBuilder,
+  MessageFlags,
   ModalBuilder,
   PermissionFlagsBits,
   SlashCommandBuilder,
@@ -15,99 +16,185 @@ const {
   upsertSticky
 } = require("../../services/stickyStore");
 
-const DEFAULT_STICKY_TITLE = "Murphy Sticky Note";
+const DEFAULT_STICKY_TITLE = "Murphy Pinned Chat";
+const DEFAULT_STAGE_TITLE = "Stage Pinned Chat";
 const DEFAULT_COOLDOWN_SECONDS = 20;
-const MIN_COOLDOWN_SECONDS = 5;
+const DEFAULT_STAGE_COOLDOWN_SECONDS = 8;
+const MIN_COOLDOWN_SECONDS = 3;
 const MAX_COOLDOWN_SECONDS = 300;
 const STICKY_MODAL_PREFIX = "sticky:modal:";
-const refreshLocks = new Map();
 
-function clampCooldown(value) {
-  const parsed = Number.parseInt(String(value || DEFAULT_COOLDOWN_SECONDS), 10);
+const SUPPORTED_STICKY_CHANNEL_TYPES = [
+  ChannelType.GuildText,
+  ChannelType.GuildStageVoice,
+  ChannelType.GuildVoice,
+  ChannelType.GuildAnnouncement,
+  ChannelType.PublicThread,
+  ChannelType.PrivateThread
+];
+
+const refreshLocks = new Map();
+const pendingBumpTimers = new Map();
+
+function isStageOrVoiceChannel(channel) {
+  return Boolean(
+    channel
+    && (channel.type === ChannelType.GuildStageVoice || channel.type === ChannelType.GuildVoice)
+  );
+}
+
+function isSupportedStickyChannel(channel) {
+  return Boolean(
+    channel
+    && SUPPORTED_STICKY_CHANNEL_TYPES.includes(channel.type)
+    && channel.isTextBased?.()
+  );
+}
+
+function getDefaultCooldownForChannel(channel) {
+  return isStageOrVoiceChannel(channel)
+    ? DEFAULT_STAGE_COOLDOWN_SECONDS
+    : DEFAULT_COOLDOWN_SECONDS;
+}
+
+function clampCooldown(value, fallback = DEFAULT_COOLDOWN_SECONDS) {
+  const parsed = Number.parseInt(String(value ?? fallback), 10);
 
   if (!Number.isInteger(parsed)) {
-    return DEFAULT_COOLDOWN_SECONDS;
+    return fallback;
   }
 
   return Math.max(MIN_COOLDOWN_SECONDS, Math.min(MAX_COOLDOWN_SECONDS, parsed));
 }
 
-function hasStickyPermission(member) {
-  return member.permissions.has(PermissionFlagsBits.ManageMessages)
-    || member.permissions.has(PermissionFlagsBits.ManageGuild);
+function normalizeDisplayMode(raw) {
+  return String(raw || "embed").toLowerCase() === "plain" ? "plain" : "embed";
 }
 
-function buildStickyEmbed(guild, sticky) {
+function hasStickyPermission(member) {
+  return Boolean(
+    member?.permissions?.has(PermissionFlagsBits.ManageMessages)
+    || member?.permissions?.has(PermissionFlagsBits.ManageGuild)
+    || member?.permissions?.has(PermissionFlagsBits.ManageChannels)
+  );
+}
+
+function clearPendingBumpTimer(guildId, channelId) {
+  const key = `${guildId}:${channelId}`;
+  const timer = pendingBumpTimers.get(key);
+  if (timer) {
+    clearTimeout(timer);
+    pendingBumpTimers.delete(key);
+  }
+}
+
+function buildStickyEmbed(guild, sticky, channel = null) {
   const iconURL = guild.iconURL({
     extension: "png",
     forceStatic: true,
     size: 128
   });
 
+  const isStage = sticky.channelType === ChannelType.GuildStageVoice
+    || channel?.type === ChannelType.GuildStageVoice;
+  const fallbackTitle = isStage ? DEFAULT_STAGE_TITLE : DEFAULT_STICKY_TITLE;
+  const displayTitle = sticky.title || fallbackTitle;
+
   return new EmbedBuilder()
-    .setColor("#111214")
+    .setColor("#38bdf8")
     .setAuthor({
-      name: "Murphy Sticky",
+      name: isStage ? "📌 Stage Pinned Chat" : "📌 Murphy Pinned Chat",
       iconURL: iconURL || undefined
     })
-    .setTitle(sticky.title || DEFAULT_STICKY_TITLE)
+    .setTitle(displayTitle)
     .setDescription(sticky.content)
     .setFooter({
-      text: `Auto refresh • Cooldown ${sticky.cooldownSeconds}s`
+      text: `Murphy. | path of our own. • Auto-stay ${sticky.cooldownSeconds}s`,
+      iconURL: iconURL || undefined
     })
     .setTimestamp();
 }
 
+function buildStickyMessagePayload(guild, sticky, channel = null) {
+  if (normalizeDisplayMode(sticky.displayMode) === "plain") {
+    const isStage = sticky.channelType === ChannelType.GuildStageVoice
+      || channel?.type === ChannelType.GuildStageVoice;
+    const title = String(sticky.title || "").trim();
+    const header = title
+      ? `📌 **${title}**`
+      : (isStage ? "📌 **Stage Pinned Chat**" : "📌 **Pinned Chat**");
+
+    return {
+      content: `${header}\n${sticky.content}`.slice(0, 2000),
+      allowedMentions: { parse: [] }
+    };
+  }
+
+  return {
+    embeds: [buildStickyEmbed(guild, sticky, channel)],
+    allowedMentions: { parse: [] }
+  };
+}
+
 function buildSuccessEmbed(title, description) {
   return new EmbedBuilder()
-    .setColor("#111214")
+    .setColor("#38bdf8")
     .setTitle(title)
     .setDescription(description)
+    .setFooter({ text: "Murphy. | path of our own." })
     .setTimestamp();
 }
 
 function buildErrorEmbed(description) {
   return new EmbedBuilder()
     .setColor("#ef4444")
-    .setTitle("Sticky Error")
+    .setTitle("Pinned Chat Error")
     .setDescription(description)
+    .setFooter({ text: "Murphy. | path of our own." })
     .setTimestamp();
 }
 
-function buildStickyListEmbed(guild, entries) {
+function buildStickyListEmbed(guild, entries, heading = "Daftar Pinned / Sticky Chat Aktif") {
   const embed = new EmbedBuilder()
-    .setColor("#111214")
-    .setTitle("Sticky Notes")
+    .setColor("#38bdf8")
+    .setTitle(heading)
     .setFooter({
-      text: `${guild.name} • Murphy Sticky`
+      text: "Murphy. | path of our own."
     })
     .setTimestamp();
 
   if (!entries.length) {
-    embed.setDescription("Belum ada sticky note aktif di server ini.");
+    embed.setDescription("Belum ada pinned / sticky chat aktif.");
     return embed;
   }
 
-  embed.setDescription(entries.map((entry) => (
-    [
-      `**<#${entry.channelId}>**`,
-      `Title: ${entry.title || DEFAULT_STICKY_TITLE}`,
-      `Cooldown: \`${entry.cooldownSeconds}s\``,
-      `Message: ${entry.messageId ? "aktif" : "belum terkirim"}`
-    ].join("\n")
-  )).join("\n\n"));
+  embed.setDescription(entries.map((entry) => {
+    const modeLabel = normalizeDisplayMode(entry.displayMode) === "plain" ? "Teks Simpel" : "Embed";
+    const typeTag = entry.channelType === ChannelType.GuildStageVoice ? " *(Stage)*" : "";
+    return [
+      `**<#${entry.channelId}>**${typeTag}`,
+      `Judul: ${entry.title || DEFAULT_STICKY_TITLE}`,
+      `Mode: \`${modeLabel}\` • Cooldown: \`${entry.cooldownSeconds}s\``,
+      `Status: ${entry.messageId ? "aktif" : "belum terkirim"}`
+    ].join("\n");
+  }).join("\n\n"));
 
   return embed;
 }
 
-function buildStickyModal(customId, existing = null) {
+function buildStickyModal(customId, existing = null, isStage = false) {
   const modal = new ModalBuilder()
     .setCustomId(customId)
-    .setTitle(existing ? "Edit Sticky Note" : "Buat Sticky Note");
+    .setTitle(
+      existing
+        ? (isStage ? "Edit Stage Pinned Chat" : "Edit Pinned / Sticky Chat")
+        : (isStage ? "Buat Stage Pinned Chat" : "Buat Pinned / Sticky Chat")
+    );
 
   const titleInput = new TextInputBuilder()
     .setCustomId("title")
-    .setLabel("Judul Sticky")
+    .setLabel("Judul Pinned Chat (opsional)")
+    .setPlaceholder(isStage ? "Contoh: Info Stage Hari Ini" : "Contoh: Info Channel")
     .setStyle(TextInputStyle.Short)
     .setRequired(false)
     .setMaxLength(100)
@@ -115,7 +202,8 @@ function buildStickyModal(customId, existing = null) {
 
   const contentInput = new TextInputBuilder()
     .setCustomId("content")
-    .setLabel("Isi Sticky")
+    .setLabel("Isi Pesan Pinned Chat")
+    .setPlaceholder("Tulis aturan, topik stage, link request, dll...")
     .setStyle(TextInputStyle.Paragraph)
     .setRequired(true)
     .setMaxLength(1800)
@@ -129,8 +217,8 @@ function buildStickyModal(customId, existing = null) {
   return modal;
 }
 
-function makeModalId(mode, channelId, cooldownSeconds) {
-  return `${STICKY_MODAL_PREFIX}${mode}:${channelId}:${clampCooldown(cooldownSeconds)}`;
+function makeModalId(mode, channelId, cooldownSeconds, displayMode = "embed") {
+  return `${STICKY_MODAL_PREFIX}${mode}:${channelId}:${clampCooldown(cooldownSeconds)}:${normalizeDisplayMode(displayMode)}`;
 }
 
 function parseModalId(customId) {
@@ -147,12 +235,19 @@ function parseModalId(customId) {
   return {
     mode: raw[0],
     channelId: raw[1],
-    cooldownSeconds: clampCooldown(raw[2])
+    cooldownSeconds: clampCooldown(raw[2]),
+    displayMode: normalizeDisplayMode(raw[3] || "embed")
   };
 }
 
 async function deleteStickyMessage(client, sticky) {
-  if (!sticky?.channelId || !sticky?.messageId) {
+  if (!sticky?.guildId || !sticky?.channelId) {
+    return;
+  }
+
+  clearPendingBumpTimer(sticky.guildId, sticky.channelId);
+
+  if (!sticky.messageId) {
     return;
   }
 
@@ -167,6 +262,31 @@ async function deleteStickyMessage(client, sticky) {
   if (existingMessage) {
     await existingMessage.delete().catch(() => null);
   }
+}
+
+function scheduleTrailingBump(client, guildId, channelId, delayMs) {
+  const key = `${guildId}:${channelId}`;
+  if (pendingBumpTimers.has(key)) {
+    return;
+  }
+
+  const safeDelay = Math.max(1000, Math.min(delayMs, MAX_COOLDOWN_SECONDS * 1000));
+  const timer = setTimeout(() => {
+    pendingBumpTimers.delete(key);
+    const current = getSticky(guildId, channelId);
+    if (!current) {
+      return;
+    }
+    refreshStickyMessage(client, current, { force: false, skipIfLast: true }).catch((error) => {
+      console.error(`[Sticky] Trailing bump failed for ${key}:`, error.message);
+    });
+  }, safeDelay);
+
+  if (typeof timer.unref === "function") {
+    timer.unref();
+  }
+
+  pendingBumpTimers.set(key, timer);
 }
 
 async function refreshStickyMessage(client, sticky, options = {}) {
@@ -190,12 +310,17 @@ async function refreshStickyMessage(client, sticky, options = {}) {
     const cooldownMs = clampCooldown(latest.cooldownSeconds) * 1000;
 
     if (!options.force && lastBumpAt && (now - lastBumpAt) < cooldownMs) {
+      const remainingMs = cooldownMs - (now - lastBumpAt) + 250;
+      scheduleTrailingBump(client, latest.guildId, latest.channelId, remainingMs);
       return {
         ok: true,
         skipped: true,
+        scheduled: true,
         sticky: latest
       };
     }
+
+    clearPendingBumpTimer(latest.guildId, latest.channelId);
 
     const guild = client.guilds.cache.get(latest.guildId)
       || await client.guilds.fetch(latest.guildId).catch(() => null);
@@ -203,7 +328,7 @@ async function refreshStickyMessage(client, sticky, options = {}) {
     if (!guild) {
       return {
         ok: false,
-        reason: "Guild sticky tidak ditemukan."
+        reason: "Guild tidak ditemukan."
       };
     }
 
@@ -213,26 +338,34 @@ async function refreshStickyMessage(client, sticky, options = {}) {
     if (!channel || !channel.isTextBased()) {
       return {
         ok: false,
-        reason: "Channel sticky tidak ditemukan."
+        reason: "Channel tidak ditemukan atau tidak mendukung chat."
+      };
+    }
+
+    // Jika pesan sticky sudah menjadi pesan paling bawah di channel, tidak perlu hapus & kirim ulang
+    if (!options.force && options.skipIfLast && latest.messageId && channel.lastMessageId === latest.messageId) {
+      return {
+        ok: true,
+        skipped: true,
+        sticky: latest
       };
     }
 
     if (latest.messageId) {
       const oldMessage = await channel.messages.fetch(latest.messageId).catch(() => null);
-
       if (oldMessage) {
         await oldMessage.delete().catch(() => null);
       }
     }
 
-    const sent = await channel.send({
-      embeds: [buildStickyEmbed(guild, latest)]
-    }).catch((error) => {
-      throw new Error(error.message || "Gagal mengirim sticky message.");
+    const payload = buildStickyMessagePayload(guild, latest, channel);
+    const sent = await channel.send(payload).catch((error) => {
+      throw new Error(error.message || "Gagal mengirim pinned chat. Cek izin Send Messages & Embed Links bot di channel tersebut.");
     });
 
     const updated = upsertSticky(latest.guildId, latest.channelId, {
       ...latest,
+      channelType: channel.type,
       messageId: sent.id,
       lastBumpAt: String(Date.now())
     });
@@ -251,52 +384,103 @@ async function refreshStickyMessage(client, sticky, options = {}) {
   return task;
 }
 
-async function openStickyCreateModal(interaction) {
-  const channel = interaction.options.getChannel("channel", true);
+async function saveAndPublishSticky({
+  client,
+  guildId,
+  channel,
+  userId,
+  title,
+  content,
+  cooldownSeconds,
+  displayMode
+}) {
+  const current = getSticky(guildId, channel.id);
+  const defaultTitle = channel.type === ChannelType.GuildStageVoice
+    ? DEFAULT_STAGE_TITLE
+    : DEFAULT_STICKY_TITLE;
+  const resolvedCooldown = clampCooldown(
+    cooldownSeconds ?? current?.cooldownSeconds,
+    getDefaultCooldownForChannel(channel)
+  );
+  const resolvedMode = normalizeDisplayMode(displayMode || current?.displayMode || "embed");
 
-  if (channel.type !== ChannelType.GuildText) {
+  upsertSticky(guildId, channel.id, {
+    title: String(title || "").trim() || current?.title || defaultTitle,
+    content: String(content || "").trim(),
+    channelType: channel.type,
+    displayMode: resolvedMode,
+    cooldownSeconds: resolvedCooldown,
+    createdBy: current?.createdBy || userId,
+    updatedBy: userId,
+    createdAt: current?.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    messageId: current?.messageId || "",
+    lastBumpAt: "0"
+  });
+
+  return refreshStickyMessage(client, getSticky(guildId, channel.id), { force: true });
+}
+
+async function openStickyCreateModal(interaction, options = {}) {
+  const channel = options.channel
+    || interaction.options.getChannel("channel")
+    || interaction.channel;
+
+  if (!isSupportedStickyChannel(channel)) {
     await interaction.reply({
-      embeds: [buildErrorEmbed("Sticky note hanya bisa dipasang di text channel biasa.")],
-      ephemeral: true
+      embeds: [buildErrorEmbed("Pinned / sticky chat hanya bisa dipasang di channel text, Stage, Voice chat, atau thread.")],
+      flags: MessageFlags.Ephemeral
     });
     return;
   }
 
-  const cooldownSeconds = clampCooldown(interaction.options.getInteger("cooldown_seconds"));
+  const rawCooldown = options.cooldownSeconds ?? interaction.options.getInteger("cooldown_seconds");
+  const cooldownSeconds = clampCooldown(rawCooldown, getDefaultCooldownForChannel(channel));
+  const displayMode = normalizeDisplayMode(options.displayMode || interaction.options.getString("tampilan") || "embed");
+  const existing = getSticky(interaction.guildId, channel.id);
+
   await interaction.showModal(buildStickyModal(
-    makeModalId("create", channel.id, cooldownSeconds)
+    makeModalId(existing ? "edit" : "create", channel.id, cooldownSeconds, displayMode),
+    existing,
+    channel.type === ChannelType.GuildStageVoice
   ));
 }
 
-async function openStickyEditModal(interaction) {
-  const channel = interaction.options.getChannel("channel", true);
-  const sticky = getSticky(interaction.guildId, channel.id);
+async function openStickyEditModal(interaction, options = {}) {
+  const channel = options.channel
+    || interaction.options.getChannel("channel")
+    || interaction.channel;
+  const sticky = channel ? getSticky(interaction.guildId, channel.id) : null;
 
   if (!sticky) {
     await interaction.reply({
-      embeds: [buildErrorEmbed("Belum ada sticky note aktif di channel itu.")],
-      ephemeral: true
+      embeds: [buildErrorEmbed(`Belum ada pinned / sticky chat aktif di ${channel || "channel ini"}.`)],
+      flags: MessageFlags.Ephemeral
     });
     return;
   }
 
-  const cooldownOption = interaction.options.getInteger("cooldown_seconds");
-  const cooldownSeconds = clampCooldown(cooldownOption || sticky.cooldownSeconds);
+  const cooldownOption = options.cooldownSeconds ?? interaction.options.getInteger("cooldown_seconds");
+  const cooldownSeconds = clampCooldown(cooldownOption ?? sticky.cooldownSeconds, getDefaultCooldownForChannel(channel));
+  const displayMode = normalizeDisplayMode(options.displayMode || interaction.options.getString("tampilan") || sticky.displayMode);
 
   await interaction.showModal(buildStickyModal(
-    makeModalId("edit", channel.id, cooldownSeconds),
-    sticky
+    makeModalId("edit", channel.id, cooldownSeconds, displayMode),
+    sticky,
+    channel.type === ChannelType.GuildStageVoice
   ));
 }
 
-async function removeStickyNote(interaction, client) {
-  const channel = interaction.options.getChannel("channel", true);
-  const sticky = deleteSticky(interaction.guildId, channel.id);
+async function removeStickyNote(interaction, client, options = {}) {
+  const channel = options.channel
+    || interaction.options.getChannel("channel")
+    || interaction.channel;
+  const sticky = channel ? deleteSticky(interaction.guildId, channel.id) : null;
 
   if (!sticky) {
     await interaction.reply({
-      embeds: [buildErrorEmbed("Tidak ada sticky note aktif di channel itu.")],
-      ephemeral: true
+      embeds: [buildErrorEmbed(`Tidak ada pinned / sticky chat aktif di ${channel || "channel ini"}.`)],
+      flags: MessageFlags.Ephemeral
     });
     return;
   }
@@ -304,45 +488,59 @@ async function removeStickyNote(interaction, client) {
   await deleteStickyMessage(client, sticky);
 
   await interaction.reply({
-    embeds: [buildSuccessEmbed("Sticky Removed", `Sticky note di ${channel} berhasil dihapus.`)],
-    ephemeral: true
+    embeds: [buildSuccessEmbed("Pinned Chat Dihapus", `Pinned / sticky chat di ${channel} berhasil dimatikan dan dihapus.`)],
+    flags: MessageFlags.Ephemeral
   });
 }
 
-async function resendStickyNote(interaction, client) {
-  const channel = interaction.options.getChannel("channel", true);
-  const sticky = getSticky(interaction.guildId, channel.id);
+async function resendStickyNote(interaction, client, options = {}) {
+  const channel = options.channel
+    || interaction.options.getChannel("channel")
+    || interaction.channel;
+  const sticky = channel ? getSticky(interaction.guildId, channel.id) : null;
 
   if (!sticky) {
     await interaction.reply({
-      embeds: [buildErrorEmbed("Tidak ada sticky note aktif di channel itu.")],
-      ephemeral: true
+      embeds: [buildErrorEmbed(`Tidak ada pinned / sticky chat aktif di ${channel || "channel ini"}.`)],
+      flags: MessageFlags.Ephemeral
     });
     return;
   }
 
-  const result = await refreshStickyMessage(client, sticky, { force: true });
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const result = await refreshStickyMessage(client, sticky, { force: true }).catch((err) => ({
+    ok: false,
+    reason: err.message
+  }));
 
   if (!result.ok) {
-    await interaction.reply({
-      embeds: [buildErrorEmbed(result.reason || "Gagal mengirim ulang sticky note.")],
-      ephemeral: true
+    await interaction.editReply({
+      embeds: [buildErrorEmbed(result.reason || "Gagal mengirim ulang pinned chat.")]
     });
     return;
   }
 
-  await interaction.reply({
-    embeds: [buildSuccessEmbed("Sticky Resent", `Sticky note di ${channel} berhasil di-refresh.`)],
-    ephemeral: true
+  await interaction.editReply({
+    embeds: [buildSuccessEmbed("Pinned Chat Di-refresh", `Pinned / sticky chat di ${channel} sudah diturunkan ke paling bawah.`)]
   });
 }
 
-async function listStickyNotes(interaction) {
-  const entries = listStickies((entry) => entry.guildId === interaction.guildId);
+async function listStickyNotes(interaction, options = {}) {
+  const stageOnly = Boolean(options.stageOnly);
+  const entries = listStickies((entry) => (
+    entry.guildId === interaction.guildId
+    && (!stageOnly || entry.channelType === ChannelType.GuildStageVoice || entry.channelType === ChannelType.GuildVoice)
+  ));
 
   await interaction.reply({
-    embeds: [buildStickyListEmbed(interaction.guild, entries)],
-    ephemeral: true
+    embeds: [
+      buildStickyListEmbed(
+        interaction.guild,
+        entries,
+        stageOnly ? "Daftar Stage Pinned Chat Aktif" : "Daftar Pinned / Sticky Chat Aktif"
+      )
+    ],
+    flags: MessageFlags.Ephemeral
   });
 }
 
@@ -355,38 +553,41 @@ async function handleStickyModalSubmit(interaction, client) {
 
   if (!interaction.inGuild()) {
     await interaction.reply({
-      embeds: [buildErrorEmbed("Sticky note hanya bisa diatur di server.")],
-      ephemeral: true
+      embeds: [buildErrorEmbed("Pinned chat hanya bisa diatur di server.")],
+      flags: MessageFlags.Ephemeral
     }).catch(() => null);
     return true;
   }
 
   if (!hasStickyPermission(interaction.member)) {
     await interaction.reply({
-      embeds: [buildErrorEmbed("Kamu tidak punya izin untuk mengatur sticky note.")],
-      ephemeral: true
+      embeds: [buildErrorEmbed("Kamu tidak punya izin untuk mengatur pinned chat.")],
+      flags: MessageFlags.Ephemeral
     }).catch(() => null);
     return true;
   }
 
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => null);
+
   const channel = interaction.guild.channels.cache.get(meta.channelId)
     || await interaction.guild.channels.fetch(meta.channelId).catch(() => null);
 
-  if (!channel || channel.type !== ChannelType.GuildText) {
-    await interaction.reply({
-      embeds: [buildErrorEmbed("Channel sticky tidak ditemukan atau bukan text channel.")],
-      ephemeral: true
+  if (!isSupportedStickyChannel(channel)) {
+    await interaction.editReply({
+      embeds: [buildErrorEmbed("Channel target tidak ditemukan atau tidak mendukung chat.")]
     }).catch(() => null);
     return true;
   }
 
   const content = interaction.fields.getTextInputValue("content")?.trim();
-  const title = interaction.fields.getTextInputValue("title")?.trim() || DEFAULT_STICKY_TITLE;
+  const defaultTitle = channel.type === ChannelType.GuildStageVoice
+    ? DEFAULT_STAGE_TITLE
+    : DEFAULT_STICKY_TITLE;
+  const title = interaction.fields.getTextInputValue("title")?.trim() || defaultTitle;
 
   if (!content) {
-    await interaction.reply({
-      embeds: [buildErrorEmbed("Isi sticky note tidak boleh kosong.")],
-      ephemeral: true
+    await interaction.editReply({
+      embeds: [buildErrorEmbed("Isi pinned chat tidak boleh kosong.")]
     }).catch(() => null);
     return true;
   }
@@ -394,43 +595,40 @@ async function handleStickyModalSubmit(interaction, client) {
   const current = getSticky(interaction.guildId, channel.id);
 
   if (meta.mode === "edit" && !current) {
-    await interaction.reply({
-      embeds: [buildErrorEmbed("Sticky note di channel itu sudah tidak ada.")],
-      ephemeral: true
+    await interaction.editReply({
+      embeds: [buildErrorEmbed("Pinned chat di channel itu sudah tidak ada.")]
     }).catch(() => null);
     return true;
   }
 
-  upsertSticky(interaction.guildId, channel.id, {
+  const result = await saveAndPublishSticky({
+    client,
+    guildId: interaction.guildId,
+    channel,
+    userId: interaction.user.id,
     title,
     content,
     cooldownSeconds: meta.cooldownSeconds,
-    createdBy: current?.createdBy || interaction.user.id,
-    updatedBy: interaction.user.id,
-    createdAt: current?.createdAt || new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-    messageId: current?.messageId || "",
-    lastBumpAt: "0"
-  });
-
-  const result = await refreshStickyMessage(client, getSticky(interaction.guildId, channel.id), { force: true });
+    displayMode: meta.displayMode
+  }).catch((error) => ({
+    ok: false,
+    reason: error.message
+  }));
 
   if (!result.ok) {
-    await interaction.reply({
-      embeds: [buildErrorEmbed(result.reason || "Gagal mengirim sticky note.")],
-      ephemeral: true
+    await interaction.editReply({
+      embeds: [buildErrorEmbed(result.reason || "Gagal mengirim pinned chat.")]
     }).catch(() => null);
     return true;
   }
 
-  await interaction.reply({
+  await interaction.editReply({
     embeds: [
       buildSuccessEmbed(
-        meta.mode === "edit" ? "Sticky Updated" : "Sticky Created",
-        `Sticky note di ${channel} aktif dengan cooldown \`${meta.cooldownSeconds}s\`.`
+        meta.mode === "edit" ? "Pinned Chat Diperbarui" : "Pinned Chat Aktif",
+        `Pinned chat di ${channel} aktif dengan cooldown \`${meta.cooldownSeconds}s\` (tampilan: \`${meta.displayMode === "plain" ? "Teks Simpel" : "Embed"}\`).`
       )
-    ],
-    ephemeral: true
+    ]
   }).catch(() => null);
 
   return true;
@@ -455,98 +653,120 @@ async function handleStickyMessage(message, client) {
     }
   }
 
-  const result = await refreshStickyMessage(client, sticky, { force: false });
+  const result = await refreshStickyMessage(client, sticky, { force: false, skipIfLast: true }).catch(() => ({
+    ok: false
+  }));
   return Boolean(result.ok && !result.skipped);
 }
 
 const slashData = new SlashCommandBuilder()
   .setName("sticky")
-  .setDescription("Kelola sticky note modern per channel")
+  .setDescription("Kelola pinned / sticky chat (support Text, Stage, & Voice chat)")
   .setDMPermission(false)
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
   .addSubcommand((subcommand) =>
     subcommand
       .setName("create")
-      .setDescription("Buat sticky note baru untuk satu text channel")
+      .setDescription("Buat pinned / sticky chat di channel ini atau channel pilihan")
       .addChannelOption((option) =>
         option
           .setName("channel")
-          .setDescription("Channel target sticky")
-          .addChannelTypes(ChannelType.GuildText)
-          .setRequired(true)
+          .setDescription("Channel target (kosongkan = channel saat ini; support Stage & Voice)")
+          .addChannelTypes(...SUPPORTED_STICKY_CHANNEL_TYPES)
+          .setRequired(false)
       )
       .addIntegerOption((option) =>
         option
           .setName("cooldown_seconds")
-          .setDescription("Cooldown refresh sticky dalam detik")
+          .setDescription("Jeda auto-refresh dalam detik (default: 8s Stage/Voice, 20s Text)")
           .setMinValue(MIN_COOLDOWN_SECONDS)
           .setMaxValue(MAX_COOLDOWN_SECONDS)
+          .setRequired(false)
+      )
+      .addStringOption((option) =>
+        option
+          .setName("tampilan")
+          .setDescription("Gaya pesan pinned chat")
+          .addChoices(
+            { name: "Embed Murphy (Rapi & Menonjol)", value: "embed" },
+            { name: "Teks Simpel (Ringkas untuk chat Stage)", value: "plain" }
+          )
           .setRequired(false)
       )
   )
   .addSubcommand((subcommand) =>
     subcommand
       .setName("edit")
-      .setDescription("Edit sticky note yang sudah ada")
+      .setDescription("Edit pinned / sticky chat yang sudah ada")
       .addChannelOption((option) =>
         option
           .setName("channel")
-          .setDescription("Channel target sticky")
-          .addChannelTypes(ChannelType.GuildText)
-          .setRequired(true)
+          .setDescription("Channel target (kosongkan = channel saat ini)")
+          .addChannelTypes(...SUPPORTED_STICKY_CHANNEL_TYPES)
+          .setRequired(false)
       )
       .addIntegerOption((option) =>
         option
           .setName("cooldown_seconds")
-          .setDescription("Cooldown refresh sticky dalam detik")
+          .setDescription("Jeda auto-refresh dalam detik")
           .setMinValue(MIN_COOLDOWN_SECONDS)
           .setMaxValue(MAX_COOLDOWN_SECONDS)
+          .setRequired(false)
+      )
+      .addStringOption((option) =>
+        option
+          .setName("tampilan")
+          .setDescription("Gaya pesan pinned chat")
+          .addChoices(
+            { name: "Embed Murphy (Rapi & Menonjol)", value: "embed" },
+            { name: "Teks Simpel (Ringkas untuk chat Stage)", value: "plain" }
+          )
           .setRequired(false)
       )
   )
   .addSubcommand((subcommand) =>
     subcommand
       .setName("remove")
-      .setDescription("Hapus sticky note dari channel")
+      .setDescription("Hapus pinned / sticky chat dari channel")
       .addChannelOption((option) =>
         option
           .setName("channel")
-          .setDescription("Channel target sticky")
-          .addChannelTypes(ChannelType.GuildText)
-          .setRequired(true)
+          .setDescription("Channel target (kosongkan = channel saat ini)")
+          .addChannelTypes(...SUPPORTED_STICKY_CHANNEL_TYPES)
+          .setRequired(false)
       )
   )
   .addSubcommand((subcommand) =>
     subcommand
       .setName("resend")
-      .setDescription("Paksa kirim ulang sticky note di channel")
+      .setDescription("Paksa turunkan pinned / sticky chat ke paling bawah sekarang")
       .addChannelOption((option) =>
         option
           .setName("channel")
-          .setDescription("Channel target sticky")
-          .addChannelTypes(ChannelType.GuildText)
-          .setRequired(true)
+          .setDescription("Channel target (kosongkan = channel saat ini)")
+          .addChannelTypes(...SUPPORTED_STICKY_CHANNEL_TYPES)
+          .setRequired(false)
       )
   )
   .addSubcommand((subcommand) =>
     subcommand
       .setName("list")
-      .setDescription("Lihat daftar sticky note aktif di server")
+      .setDescription("Lihat daftar pinned / sticky chat aktif di server")
   );
 
 async function executeSlash(interaction, client) {
   if (!interaction.inGuild()) {
     await interaction.reply({
       embeds: [buildErrorEmbed("Command sticky hanya bisa dipakai di server.")],
-      ephemeral: true
+      flags: MessageFlags.Ephemeral
     });
     return;
   }
 
   if (!hasStickyPermission(interaction.member)) {
     await interaction.reply({
-      embeds: [buildErrorEmbed("Kamu butuh permission Manage Messages atau Manage Server.")],
-      ephemeral: true
+      embeds: [buildErrorEmbed("Kamu butuh permission Manage Messages, Manage Channels, atau Manage Server.")],
+      flags: MessageFlags.Ephemeral
     });
     return;
   }
@@ -580,11 +800,31 @@ async function executeSlash(interaction, client) {
 
 module.exports = {
   DEFAULT_COOLDOWN_SECONDS,
+  DEFAULT_STAGE_COOLDOWN_SECONDS,
+  DEFAULT_STAGE_TITLE,
+  MAX_COOLDOWN_SECONDS,
+  MIN_COOLDOWN_SECONDS,
+  SUPPORTED_STICKY_CHANNEL_TYPES,
+  buildErrorEmbed,
   buildStickyEmbed,
+  buildStickyListEmbed,
+  buildSuccessEmbed,
+  clampCooldown,
+  deleteStickyMessage,
   executeSlash,
+  getDefaultCooldownForChannel,
   handleStickyMessage,
   handleStickyModalSubmit,
   hasStickyPermission,
+  isStageOrVoiceChannel,
+  isSupportedStickyChannel,
+  listStickyNotes,
+  normalizeDisplayMode,
+  openStickyCreateModal,
+  openStickyEditModal,
   refreshStickyMessage,
+  removeStickyNote,
+  resendStickyNote,
+  saveAndPublishSticky,
   slashData
 };
