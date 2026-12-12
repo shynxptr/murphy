@@ -4,6 +4,8 @@ const path = require("node:path");
 const dataDirectory = path.join(__dirname, "..", "..", "data");
 const dataFile = path.join(dataDirectory, "afk.json");
 
+let cachedStore = null;
+
 function ensureStore() {
   if (!fs.existsSync(dataDirectory)) {
     fs.mkdirSync(dataDirectory, { recursive: true });
@@ -15,24 +17,31 @@ function ensureStore() {
 }
 
 function readStore() {
+  if (cachedStore) {
+    return cachedStore;
+  }
+
   ensureStore();
 
   try {
     const raw = fs.readFileSync(dataFile, "utf8");
     const parsed = JSON.parse(raw || "{}");
 
-    return {
+    cachedStore = {
       entries: parsed.entries || {}
     };
+    return cachedStore;
   } catch (error) {
     console.error("Failed to read AFK store:", error);
-    return {
+    cachedStore = {
       entries: {}
     };
+    return cachedStore;
   }
 }
 
 function writeStore(store) {
+  cachedStore = store;
   ensureStore();
   fs.writeFileSync(dataFile, `${JSON.stringify(store, null, 2)}\n`, "utf8");
 }
