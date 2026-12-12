@@ -1,226 +1,265 @@
+const fs = require("node:fs");
 const path = require("node:path");
 const { AttachmentBuilder } = require("discord.js");
 const { Canvas, GlobalFonts, loadImage } = require("@napi-rs/canvas");
 
-const fontRegistered = GlobalFonts.registerFromPath("C:\\Windows\\Fonts\\segoeui.ttf", "Segoe UI");
-const boldFontRegistered = GlobalFonts.registerFromPath("C:\\Windows\\Fonts\\segoeuib.ttf", "Segoe UI Bold");
-const assetsDirectory = path.join(__dirname, "..", "..", "..", "assets", "streak-emojis");
+const BG_PATH = path.join(__dirname, "..", "..", "..", "assets", "mvp-bg.jpg");
+const ASSETS_DIR = path.join(__dirname, "..", "..", "..", "assets", "streak-emojis");
 
-function getFontFamily(weight = "normal") {
-  if (weight === "bold" && boldFontRegistered) {
-    return "Segoe UI Bold";
+const segoeRegular = fs.existsSync("C:\\Windows\\Fonts\\segoeui.ttf")
+  ? GlobalFonts.registerFromPath("C:\\Windows\\Fonts\\segoeui.ttf", "Segoe UI")
+  : false;
+const segoeBold = fs.existsSync("C:\\Windows\\Fonts\\segoeuib.ttf")
+  ? GlobalFonts.registerFromPath("C:\\Windows\\Fonts\\segoeuib.ttf", "Segoe UI Bold")
+  : false;
+const segoeSemibold = fs.existsSync("C:\\Windows\\Fonts\\seguisb.ttf")
+  ? GlobalFonts.registerFromPath("C:\\Windows\\Fonts\\seguisb.ttf", "Segoe UI Semibold")
+  : false;
+
+const FONT_REGULAR = segoeRegular ? '"Segoe UI", "DejaVu Sans", sans-serif' : '"DejaVu Sans", sans-serif';
+const FONT_SEMIBOLD = segoeSemibold
+  ? '"Segoe UI Semibold", "Segoe UI Bold", "DejaVu Sans", sans-serif'
+  : (segoeBold ? '"Segoe UI Bold", "DejaVu Sans", sans-serif' : '"DejaVu Sans", sans-serif');
+const FONT_BOLD = segoeBold ? '"Segoe UI Bold", "DejaVu Sans", sans-serif' : '"DejaVu Sans", sans-serif';
+
+let cachedBg = null;
+let bgLoaded = false;
+
+async function getBackgroundImage() {
+  if (bgLoaded) return cachedBg;
+  bgLoaded = true;
+  if (fs.existsSync(BG_PATH)) {
+    try {
+      cachedBg = await loadImage(BG_PATH);
+    } catch (err) {
+      console.error("[StreakCard] Failed to load mvp-bg.jpg:", err);
+    }
   }
-
-  return fontRegistered ? "Segoe UI" : "sans-serif";
+  return cachedBg;
 }
 
-function createSeededRandom(seed) {
-  let state = 2166136261;
-
-  for (const character of seed) {
-    state ^= character.charCodeAt(0);
-    state = Math.imul(state, 16777619);
-  }
-
-  return () => {
-    state += 0x6D2B79F5;
-    let value = state;
-    value = Math.imul(value ^ (value >>> 15), value | 1);
-    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
-    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-  };
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
 }
 
-function drawRoundedRect(context, x, y, width, height, radius) {
-  context.beginPath();
-  context.moveTo(x + radius, y);
-  context.lineTo(x + width - radius, y);
-  context.quadraticCurveTo(x + width, y, x + width, y + radius);
-  context.lineTo(x + width, y + height - radius);
-  context.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
-  context.lineTo(x + radius, y + height);
-  context.quadraticCurveTo(x, y + height, x, y + height - radius);
-  context.lineTo(x, y + radius);
-  context.quadraticCurveTo(x, y, x + radius, y);
-  context.closePath();
+function fitText(ctx, text, maxWidth) {
+  const str = String(text || "-");
+  if (ctx.measureText(str).width <= maxWidth) return str;
+  let trimmed = str;
+  while (trimmed.length > 1 && ctx.measureText(`${trimmed}...`).width > maxWidth) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return `${trimmed}...`;
 }
 
-async function loadRemoteImage(url) {
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error(`Failed to fetch image: ${response.status}`);
-  }
-
-  const buffer = Buffer.from(await response.arrayBuffer());
-  return loadImage(buffer);
+function drawSparkle(ctx, x, y, r, alpha = 0.85) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+  ctx.beginPath();
+  ctx.moveTo(0, -r);
+  ctx.quadraticCurveTo(0, 0, r, 0);
+  ctx.quadraticCurveTo(0, 0, 0, r);
+  ctx.quadraticCurveTo(0, 0, -r, 0);
+  ctx.quadraticCurveTo(0, 0, 0, -r);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
 }
 
 async function loadAvatarImage(user) {
-  const avatarUrl = user.displayAvatarURL({
-    extension: "png",
-    forceStatic: true,
-    size: 512
-  });
-
-  return loadRemoteImage(avatarUrl);
+  if (!user || typeof user.displayAvatarURL !== "function") return null;
+  const url = user.displayAvatarURL({ extension: "png", forceStatic: true, size: 256 });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return null;
+    return await loadImage(Buffer.from(await res.arrayBuffer()));
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 async function loadTierFlameImage(assetFile) {
-  return loadImage(path.join(assetsDirectory, assetFile));
+  if (!assetFile) return null;
+  return loadImage(path.join(ASSETS_DIR, assetFile)).catch(() => null);
 }
 
-function truncateText(value, maxLength = 18) {
-  if (!value) {
-    return "-";
-  }
+function drawAvatarCircle(ctx, avatar, cx, cy, r, fallbackName, colors) {
+  ctx.save();
+  ctx.shadowColor = "rgba(186, 230, 253, 0.75)";
+  ctx.shadowBlur = 16;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r + 2.5, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+  ctx.lineWidth = 4.5;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
 
-  return value.length > maxLength
-    ? `${value.slice(0, maxLength - 1)}…`
-    : value;
-}
-
-function drawBackground(context, width, height) {
-  const gradient = context.createLinearGradient(0, 0, 0, height);
-  gradient.addColorStop(0, "#0f0f10");
-  gradient.addColorStop(1, "#171718");
-  context.fillStyle = gradient;
-  context.fillRect(0, 0, width, height);
-
-  context.fillStyle = "rgba(255, 255, 255, 0.02)";
-  drawRoundedRect(context, 18, 18, width - 36, height - 36, 22);
-  context.fill();
-}
-
-function drawAvatarCircle(context, avatar, x, y, size, fallbackLetter) {
-  context.save();
-  context.beginPath();
-  context.arc(x + (size / 2), y + (size / 2), size / 2, 0, Math.PI * 2);
-  context.closePath();
-  context.clip();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.closePath();
+  ctx.clip();
 
   if (avatar) {
-    context.drawImage(avatar, x, y, size, size);
+    ctx.drawImage(avatar, cx - r, cy - r, r * 2, r * 2);
   } else {
-    const fallbackGradient = context.createLinearGradient(x, y, x + size, y + size);
-    fallbackGradient.addColorStop(0, "#2a2a2b");
-    fallbackGradient.addColorStop(1, "#151516");
-    context.fillStyle = fallbackGradient;
-    context.fillRect(x, y, size, size);
-    context.fillStyle = "#f5f5f5";
-    context.font = `bold 52px "${getFontFamily("bold")}"`;
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-    context.fillText(fallbackLetter, x + (size / 2), y + (size / 2) + 2);
+    const grad = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+    grad.addColorStop(0, colors[0]);
+    grad.addColorStop(1, colors[1]);
+    ctx.fillStyle = grad;
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+    const letter = String(fallbackName || "M").replace(/[^a-zA-Z0-9]/g, "").charAt(0).toUpperCase() || "M";
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `bold ${Math.round(r * 0.8)}px ${FONT_BOLD}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(letter, cx, cy + 2);
   }
-
-  context.restore();
-
-  context.strokeStyle = "rgba(255, 255, 255, 0.92)";
-  context.lineWidth = 6;
-  context.beginPath();
-  context.arc(x + (size / 2), y + (size / 2), (size / 2) - 3, 0, Math.PI * 2);
-  context.stroke();
+  ctx.restore();
 }
 
-function drawNames(context, leftUser, rightUser, width) {
-  context.fillStyle = "#f7f7f7";
-  context.font = `bold 27px "${getFontFamily("bold")}"`;
-  context.textAlign = "center";
+async function createStreakNotificationCard({ leftUser, rightUser, streakCount, tier }) {
+  const W = 920;
+  const H = 380;
+  const canvas = new Canvas(W, H);
+  const ctx = canvas.getContext("2d");
 
-  context.fillText(truncateText(leftUser.globalName || leftUser.username, 16), 150, 262);
-  context.fillText(truncateText(rightUser.globalName || rightUser.username, 16), width - 150, 262);
-}
-
-function drawMainFlame(context, flameImage) {
-  context.save();
-  context.shadowColor = "rgba(255, 132, 36, 0.30)";
-  context.shadowBlur = 30;
-  context.drawImage(flameImage, 320, 42, 160, 160);
-  context.restore();
-}
-
-function isPointInsideSafeZone(x, y, safeZones) {
-  return safeZones.some((zone) =>
-    x >= zone.x
-    && x <= zone.x + zone.width
-    && y >= zone.y
-    && y <= zone.y + zone.height
-  );
-}
-
-function drawDecorativeFlames(context, flameImage, streakCount, seed) {
-  const random = createSeededRandom(seed);
-  const safeZones = [
-    { x: 70, y: 46, width: 170, height: 220 },
-    { x: 285, y: 30, width: 230, height: 250 },
-    { x: 560, y: 46, width: 170, height: 220 }
-  ];
-  const sizeProfile = streakCount <= 12
-    ? { min: 18, max: 34 }
-    : streakCount <= 40
-      ? { min: 12, max: 24 }
-      : streakCount <= 120
-        ? { min: 8, max: 16 }
-        : { min: 4, max: 12 };
-
-  for (let index = 0; index < streakCount; index += 1) {
-    const size = sizeProfile.min + ((sizeProfile.max - sizeProfile.min) * random());
-    let x = random() * (800 - size);
-    let y = random() * (320 - size);
-    let tries = 0;
-
-    while (isPointInsideSafeZone(x, y, safeZones) && tries < 12) {
-      x = random() * (800 - size);
-      y = random() * (320 - size);
-      tries += 1;
-    }
-
-    context.save();
-    context.globalAlpha = 0.05 + (random() * 0.22);
-    context.translate(x + (size / 2), y + (size / 2));
-    context.rotate((random() - 0.5) * 0.55);
-    context.drawImage(flameImage, -(size / 2), -(size / 2), size, size);
-    context.restore();
-  }
-}
-
-function drawCounter(context, streakCount) {
-  context.fillStyle = "#ffffff";
-  context.font = `bold 54px "${getFontFamily("bold")}"`;
-  context.textAlign = "center";
-  context.textBaseline = "alphabetic";
-  context.fillText(String(streakCount), 400, 300);
-}
-
-async function createStreakNotificationCard({
-  leftUser,
-  rightUser,
-  streakCount,
-  tier
-}) {
-  const width = 800;
-  const height = 320;
-  const canvas = new Canvas(width, height);
-  const context = canvas.getContext("2d");
-
-  drawBackground(context, width, height);
-
-  const [leftAvatar, rightAvatar, flameImage] = await Promise.all([
+  const [bg, leftAvatar, rightAvatar, flameImage] = await Promise.all([
+    getBackgroundImage(),
     loadAvatarImage(leftUser).catch(() => null),
     loadAvatarImage(rightUser).catch(() => null),
-    loadTierFlameImage(tier.assetFile)
+    loadTierFlameImage(tier?.assetFile)
   ]);
 
-  drawDecorativeFlames(context, flameImage, Math.max(1, streakCount), `${leftUser.id}:${rightUser.id}:${streakCount}`);
-  drawMainFlame(context, flameImage);
-  drawAvatarCircle(context, leftAvatar, 74, 56, 120, (leftUser.globalName || leftUser.username).charAt(0).toUpperCase());
-  drawAvatarCircle(context, rightAvatar, width - 194, 56, 120, (rightUser.globalName || rightUser.username).charAt(0).toUpperCase());
-  drawNames(context, leftUser, rightUser, width);
-  drawCounter(context, streakCount);
+  // 1. Sky Background
+  if (bg) {
+    const scale = Math.max(W / bg.width, H / bg.height);
+    const drawW = bg.width * scale;
+    const drawH = bg.height * scale;
+    ctx.drawImage(bg, (W - drawW) / 2, (H - drawH) * 0.65, drawW, drawH);
+  } else {
+    const grad = ctx.createLinearGradient(0, 0, W, H);
+    grad.addColorStop(0, "#1d4ed8");
+    grad.addColorStop(1, "#60a5fa");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+  }
 
-  return new AttachmentBuilder(await canvas.encode("png"), {
-    name: `streak-${tier.key}.png`
+  const atmos = ctx.createLinearGradient(0, 0, W, H);
+  atmos.addColorStop(0, "rgba(10, 40, 88, 0.28)");
+  atmos.addColorStop(0.5, "rgba(14, 56, 118, 0.14)");
+  atmos.addColorStop(1, "rgba(10, 28, 66, 0.36)");
+  ctx.fillStyle = atmos;
+  ctx.fillRect(0, 0, W, H);
+
+  drawSparkle(ctx, 88, 56, 8, 0.8);
+  drawSparkle(ctx, W - 88, 62, 9, 0.85);
+  drawSparkle(ctx, W - 140, H - 56, 6, 0.65);
+
+  // Frosted Sapphire Glass Card
+  ctx.save();
+  drawRoundedRect(ctx, 28, 28, W - 56, H - 56, 28);
+  const cardGrad = ctx.createLinearGradient(28, 28, W - 28, H - 28);
+  cardGrad.addColorStop(0, "rgba(14, 34, 74, 0.56)");
+  cardGrad.addColorStop(1, "rgba(10, 24, 54, 0.68)");
+  ctx.fillStyle = cardGrad;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.36)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+
+  // Top Pill Badge
+  const pillW = 300;
+  const pillX = (W - pillW) / 2;
+  drawRoundedRect(ctx, pillX, 46, pillW, 30, 15);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.18)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.38)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `600 13px ${FONT_SEMIBOLD}`;
+  ctx.fillText("Murphy. | path of our own.  •  DAILY STREAK", W / 2, 61);
+
+  // Connecting luminous bridge behind avatars & flame
+  const bridgeGrad = ctx.createLinearGradient(190, 185, W - 190, 185);
+  bridgeGrad.addColorStop(0, "rgba(186, 230, 253, 0.10)");
+  bridgeGrad.addColorStop(0.5, "rgba(251, 191, 36, 0.65)");
+  bridgeGrad.addColorStop(1, "rgba(186, 230, 253, 0.10)");
+  ctx.strokeStyle = bridgeGrad;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(230, 182);
+  ctx.lineTo(W - 230, 182);
+  ctx.stroke();
+
+  // Avatars
+  const leftName = leftUser.globalName || leftUser.username || "User";
+  const rightName = rightUser.globalName || rightUser.username || "User";
+  drawAvatarCircle(ctx, leftAvatar, 175, 182, 62, leftName, ["#38bdf8", "#6366f1"]);
+  drawAvatarCircle(ctx, rightAvatar, W - 175, 182, 62, rightName, ["#f472b6", "#a855f7"]);
+
+  // Names below avatars
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `bold 21px ${FONT_BOLD}`;
+  ctx.fillText(fitText(ctx, leftName, 210), 175, 274);
+  ctx.fillText(fitText(ctx, rightName, 210), W - 175, 274);
+
+  ctx.fillStyle = "rgba(203, 224, 255, 0.80)";
+  ctx.font = `400 14px ${FONT_REGULAR}`;
+  ctx.fillText(fitText(ctx, `@${leftUser.username || ""}`, 200), 175, 298);
+  ctx.fillText(fitText(ctx, `@${rightUser.username || ""}`, 200), W - 175, 298);
+
+  // Center Flame + Streak Counter
+  if (flameImage) {
+    ctx.save();
+    ctx.shadowColor = "rgba(251, 191, 36, 0.50)";
+    ctx.shadowBlur = 24;
+    ctx.drawImage(flameImage, W / 2 - 58, 96, 116, 116);
+    ctx.restore();
+  }
+
+  // Score Pill
+  const countPillW = 196;
+  const countPillX = (W - countPillW) / 2;
+  drawRoundedRect(ctx, countPillX, 226, countPillW, 56, 16);
+  ctx.fillStyle = "rgba(251, 191, 36, 0.20)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(251, 191, 36, 0.65)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = "#fde047";
+  ctx.font = `bold 32px ${FONT_BOLD}`;
+  ctx.fillText(`${streakCount} HARI`, W / 2, 255);
+
+  // Tier subtitle
+  const tierLabel = tier?.label || tier?.name || (tier?.key ? tier.key.toUpperCase() : "STREAK");
+  ctx.fillStyle = "rgba(224, 242, 254, 0.90)";
+  ctx.font = `600 13.5px ${FONT_SEMIBOLD}`;
+  ctx.fillText(`Tier: ${tierLabel}  •  Terus jaga apinya!`, W / 2, 310);
+
+  return new AttachmentBuilder(await canvas.encode("jpeg", 92), {
+    name: `streak-${tier?.key || "fire"}.jpg`
   });
 }
 

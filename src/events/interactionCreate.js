@@ -24,15 +24,6 @@ const {
   publishNewConfession
 } = require("../modules/confessions/confessionSystem");
 const {
-  buildNameRequestModal,
-  handleNameRequestDecision,
-  NAME_REQUEST_APPROVE_PREFIX,
-  NAME_REQUEST_BUTTON_ID,
-  NAME_REQUEST_MODAL_ID,
-  NAME_REQUEST_REJECT_PREFIX,
-  submitNameRequest
-} = require("../modules/name-requests/nameRequestSystem");
-const {
   STAFF_RECRUITMENT_BUTTON_ID,
   STAFF_RECRUITMENT_MODAL_ID,
   buildStaffRecruitmentModal,
@@ -56,20 +47,8 @@ const {
   isCommandBlockedInGeneralChannel
 } = require("../modules/leaderboards/leaderboardSystem");
 const {
-  handleTempVoiceButton,
-  handleTempVoiceModalSubmit,
-  handleTempVoiceSelectMenu
-} = require("../modules/temp-voice/tempVoiceSystem");
-const {
-  handlePrivateRoomButton: handlePrivateRoomPanelButton
-} = require("../modules/private-rooms/privateRoomSystem");
-const {
   handleStickyModalSubmit
 } = require("../modules/sticky/stickySystem");
-const {
-  handleSuggestionButton,
-  handleSuggestionModalSubmit
-} = require("../modules/suggestions/suggestionSystem");
 const {
   handleDonationModalSubmit
 } = require("../modules/donations/donationSystem");
@@ -168,10 +147,6 @@ module.exports = {
     }
 
     if (interaction.isStringSelectMenu()) {
-      if (await handleTempVoiceSelectMenu(interaction, client)) {
-        return;
-      }
-
       if (await handleRolePanelSelect(interaction, client)) {
         return;
       }
@@ -188,19 +163,7 @@ module.exports = {
         return;
       }
 
-      if (await handlePrivateRoomPanelButton(interaction, client)) {
-        return;
-      }
-
       if (await handleCustomRoleButton(interaction, client)) {
-        return;
-      }
-
-      if (await handleSuggestionButton(interaction, client)) {
-        return;
-      }
-
-      if (await handleTempVoiceButton(interaction, client)) {
         return;
       }
 
@@ -212,41 +175,8 @@ module.exports = {
         return;
       }
 
-      if (interaction.customId === NAME_REQUEST_BUTTON_ID) {
-        await interaction.showModal(buildNameRequestModal());
-        return;
-      }
-
       if (interaction.customId === STAFF_RECRUITMENT_BUTTON_ID) {
         await interaction.showModal(buildStaffRecruitmentModal());
-        return;
-      }
-
-      if (interaction.customId.startsWith(NAME_REQUEST_APPROVE_PREFIX)) {
-        await interaction.deferReply({ ephemeral: true });
-        const requestId = interaction.customId.slice(NAME_REQUEST_APPROVE_PREFIX.length);
-        const result = await handleNameRequestDecision(interaction, client, "approve", requestId);
-
-        if (!result.ok) {
-          await interaction.editReply(result.reason);
-          return;
-        }
-
-        await interaction.editReply(`Request name #${result.request.id} berhasil di-approve.`);
-        return;
-      }
-
-      if (interaction.customId.startsWith(NAME_REQUEST_REJECT_PREFIX)) {
-        await interaction.deferReply({ ephemeral: true });
-        const requestId = interaction.customId.slice(NAME_REQUEST_REJECT_PREFIX.length);
-        const result = await handleNameRequestDecision(interaction, client, "reject", requestId);
-
-        if (!result.ok) {
-          await interaction.editReply(result.reason);
-          return;
-        }
-
-        await interaction.editReply(`Request name #${result.request.id} berhasil di-reject.`);
         return;
       }
 
@@ -349,38 +279,11 @@ module.exports = {
       return;
     }
 
-    if (await handleSuggestionModalSubmit(interaction, client)) {
-      return;
-    }
-
     if (await handleCustomRoleModalSubmit(interaction, client)) {
       return;
     }
 
     if (await handleDonationModalSubmit(interaction, client)) {
-      return;
-    }
-
-    if (await handleTempVoiceModalSubmit(interaction, client)) {
-      return;
-    }
-
-    if (interaction.customId === NAME_REQUEST_MODAL_ID) {
-      await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => null);
-      const result = await submitNameRequest(interaction, client);
-
-      if (!result.ok) {
-        await interaction.editReply({
-          content: result.reason
-        }).catch(() => null);
-        return;
-      }
-
-      await interaction.editReply({
-        content: result.direct
-          ? `Nama kamu berhasil diganti langsung lewat benefit level sebagai #${result.id}.`
-          : `Request name berhasil dikirim sebagai #${result.id}.`
-      }).catch(() => null);
       return;
     }
 

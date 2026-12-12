@@ -67,7 +67,7 @@ function buildWelcomeEmbed(member, client) {
   return new EmbedBuilder()
     .setColor(welcome.accentColor)
     .setAuthor({
-      name: "Murphy Welcome"
+      name: "Murphy. | path of our own."
     })
     .setTitle("Welcome to Murphy! 🎉")
     .setDescription(
@@ -82,7 +82,7 @@ function buildWelcomeEmbed(member, client) {
     )
     .setImage("attachment://welcome-card.jpg")
     .setFooter({
-      text: `Member #${member.guild.memberCount}`
+      text: `Murphy. | path of our own. • Member #${member.guild.memberCount}`
     })
     .setTimestamp();
 }

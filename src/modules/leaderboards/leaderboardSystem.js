@@ -421,13 +421,13 @@ async function buildBoardPayload(guild, boardKey, timezone) {
   });
 
   const embed = new EmbedBuilder()
-    .setColor(meta.accentColor)
+    .setColor("#38bdf8")
     .setAuthor({
       name: meta.title,
       iconURL: getGuildIconUrl(guild) || undefined
     })
     .setFooter({
-      text: "Murphy",
+      text: "Murphy. | path of our own.",
       iconURL: getGuildIconUrl(guild) || undefined
     })
     .setTimestamp()

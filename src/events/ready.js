@@ -3,16 +3,11 @@ const {
   bootstrapVoiceSessions,
   startLeaderboardScheduler
 } = require("../modules/leaderboards/leaderboardSystem");
-const { refreshAllMusicBoards } = require("../modules/music/musicBoardSystem");
 const { startStreakTopBoardScheduler } = require("../modules/streak/streakSystem");
-const { bootstrapTempVoiceRooms } = require("../modules/temp-voice/tempVoiceSystem");
 const { startCustomRoleScheduler } = require("../modules/custom-roles/customRoleSystem");
-const { startShopEconomyScheduler } = require("../modules/shop/shopSystem");
-const { startPrivateRoomScheduler } = require("../modules/private-rooms/privateRoomSystem");
-// Level system disabled (handled by separate level bot)
+// Shop, private-rooms, levels, staff-duty disabled
 const { initInviteTracker } = require("../modules/invites/inviteTracker");
 const { startVoiceAutoRoleScheduler } = require("../modules/voice-roles/voiceAutoRoleSystem");
-const { startStaffDutyScheduler } = require("../modules/staff-duty/scheduler");
 const { startSocialAlertScheduler } = require("../modules/social-alerts/socialAlertSystem");
 const { warmupWelcomeCardBackground } = require("../modules/community/welcomeCard");
 const { startMvpScheduler } = require("../modules/mvp/mvpSystem");
@@ -61,10 +56,6 @@ module.exports = {
       console.error("Failed to bootstrap voice sessions:", error);
     });
 
-    await bootstrapTempVoiceRooms(client).catch((error) => {
-      console.error("Failed to bootstrap temp voice rooms:", error);
-    });
-
     // Pre-warm welcome card background so first member join doesn't stall decoding the 9MB PNG
     warmupWelcomeCardBackground().catch((error) => {
       console.error("Failed to warmup welcome card background:", error);
@@ -73,15 +64,9 @@ module.exports = {
     startStreakTopBoardScheduler(client);
     startLeaderboardScheduler(client);
     startCustomRoleScheduler(client);
-    startShopEconomyScheduler(client);
-    startPrivateRoomScheduler(client);
     startVoiceAutoRoleScheduler(client);
-    startStaffDutyScheduler(client);
     startSocialAlertScheduler(client);
     startMvpScheduler(client);
-    await refreshAllMusicBoards(client).catch((error) => {
-      console.error("Failed to refresh music boards:", error);
-    });
     await initInviteTracker(client).catch((error) => {
       console.error("Failed to initialize invite tracker:", error);
     });

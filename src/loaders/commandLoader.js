@@ -1,7 +1,33 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const DISABLED_MODULE_DIRS = new Set(["levels"]);
+const DISABLED_MODULE_DIRS = new Set([
+  "levels",
+  "shop",
+  "profile",
+  "staff-duty",
+  "idcard",
+  "private-rooms",
+  "temp-voice",
+  "name-requests",
+  "suggestions",
+  "music"
+]);
+
+const DISABLED_COMMAND_FILES = new Set([
+  "refreshmusicboard.js",
+  "setmusicboard.js",
+  "sendnamepanel.js",
+  "setnamelog.js",
+  "setnamepanel.js",
+  "setnamereview.js",
+  "setnameroles.js",
+  "sendtempvoiceinterface.js",
+  "settempvoiceanchor.js",
+  "settempvoicecategory.js",
+  "settempvoicecreator.js",
+  "settempvoicepanel.js"
+]);
 
 function getJavaScriptFiles(directory) {
   const entries = fs.readdirSync(directory, { withFileTypes: true });
@@ -14,6 +40,10 @@ function getJavaScriptFiles(directory) {
         return [];
       }
       return getJavaScriptFiles(entryPath);
+    }
+
+    if (DISABLED_COMMAND_FILES.has(entry.name)) {
+      return [];
     }
 
     return entry.name.endsWith(".js") ? [entryPath] : [];

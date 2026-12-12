@@ -1,5 +1,4 @@
 const { ChannelType } = require("discord.js");
-const { handleDeletedPrivateRoom } = require("../modules/private-rooms/privateRoomSystem");
 const { buildModLogEmbed, sendModLog } = require("../modules/moderation/modLogSystem");
 
 const CHANNEL_TYPE_LABELS = {
@@ -15,8 +14,6 @@ const CHANNEL_TYPE_LABELS = {
 module.exports = {
   name: "channelDelete",
   async execute(channel, client) {
-    handleDeletedPrivateRoom(channel);
-
     if (!channel.guild) {
       return;
     }

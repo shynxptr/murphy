@@ -355,9 +355,9 @@ function formatNotificationMeta(timezone) {
 
 function buildStreakNotificationEmbed(channel, pair, attachmentName, timezone) {
   const embed = new EmbedBuilder()
-    .setColor("#f97316")
+    .setColor("#38bdf8")
     .setFooter({
-      text: `🔥 Total Streak: ${pair.currentStreak} • ${formatNotificationMeta(timezone)}`,
+      text: `Murphy. | path of our own. • 🔥 Total Streak: ${pair.currentStreak} • ${formatNotificationMeta(timezone)}`,
       iconURL: getGuildIconUrl(channel.guild) || undefined
     });
 
@@ -372,13 +372,13 @@ function buildStreakBoardCardEmbed(guild, targetMember, data, attachmentName) {
   const embed = new EmbedBuilder()
     .setColor("#38bdf8")
     .setAuthor({
-      name: "Murphy Streak Board",
+      name: "Murphy. | path of our own. • Streak Board",
       iconURL: getGuildIconUrl(guild) || undefined
     })
-    .setTitle(`Streak Board - ${targetMember.user.username}`)
+    .setTitle(`Streak Board — ${targetMember.user.username}`)
     .setDescription(`Ringkasan partner streak milik ${targetMember}.`)
     .setFooter({
-      text: `Murphy • Halaman ${data.page}/${data.totalPages} • Total partner: ${data.totalPartners}`,
+      text: `Murphy. | path of our own. • Halaman ${data.page}/${data.totalPages} • Total partner: ${data.totalPartners}`,
       iconURL: getGuildIconUrl(guild) || undefined
     })
     .setTimestamp();
@@ -392,13 +392,13 @@ function buildStreakBoardCardEmbed(guild, targetMember, data, attachmentName) {
 
 function buildStreakTopBoardEmbed(guild, data, attachmentName) {
   const embed = new EmbedBuilder()
-    .setColor("#f97316")
+    .setColor("#38bdf8")
     .setAuthor({
       name: "Murphy Top Streak",
       iconURL: getGuildIconUrl(guild) || undefined
     })
     .setFooter({
-      text: `Murphy | Total pair: ${data.totalPairs}`,
+      text: `Murphy. | path of our own. • Total pair: ${data.totalPairs}`,
       iconURL: getGuildIconUrl(guild) || undefined
     })
     .setTimestamp();

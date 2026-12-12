@@ -4,6 +4,10 @@ const { createStatusCard } = require("./statusCard");
 
 module.exports = {
   name: "status",
+  aliases: ["stat", "serverstat"],
+  description: "Lihat statistik server member dalam bentuk kartu.",
+  category: "general",
+  usage: "status [@member]",
   slashData: new SlashCommandBuilder()
     .setName("status")
     .setDescription("Lihat statistik server member dalam bentuk kartu")
@@ -14,6 +18,35 @@ module.exports = {
         .setDescription("Member target")
         .setRequired(false)
     ),
+  async execute(message, args) {
+    if (!message.guild) {
+      return;
+    }
+
+    let targetMember = message.mentions.members.first() || null;
+
+    if (!targetMember && args[0]) {
+      const rawId = args[0].replace(/[<@!>]/g, "");
+      if (/^\d{17,20}$/.test(rawId)) {
+        targetMember = message.guild.members.cache.get(rawId)
+          || await message.guild.members.fetch(rawId).catch(() => null);
+      }
+    }
+
+    if (!targetMember) {
+      targetMember = message.member;
+    }
+
+    if (!targetMember || targetMember.user.bot) {
+      await message.reply("Member target tidak valid atau merupakan bot.");
+      return;
+    }
+
+    const snapshot = buildStatusSnapshot(message.guild, targetMember);
+    const card = await createStatusCard(snapshot);
+
+    await message.reply({ files: [card] });
+  },
   async executeSlash(interaction) {
     if (!interaction.inGuild()) {
       await interaction.reply({

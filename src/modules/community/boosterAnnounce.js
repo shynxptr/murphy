@@ -52,7 +52,7 @@ function buildBoostEmbed(member, boostCount, variantText) {
   return new EmbedBuilder()
     .setColor(BOOSTER_ACCENT_COLOR)
     .setAuthor({
-      name: "Murphy • Nitro Booster",
+      name: "Murphy. | path of our own. • Nitro Booster",
       iconURL: member.guild.iconURL({ extension: "png" }) || undefined
     })
     .setDescription(
@@ -64,7 +64,7 @@ function buildBoostEmbed(member, boostCount, variantText) {
     )
     .setImage("attachment://welcome-card.jpg")
     .setFooter({
-      text: `Murphy Community • Terima kasih sudah mendukung kami 💜`
+      text: `Murphy. | path of our own. • Terima kasih sudah mendukung kami 💜`
     })
     .setTimestamp();
 }

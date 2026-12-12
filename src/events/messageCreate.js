@@ -20,8 +20,6 @@ const {
   notifyMentionedAfkUsers,
   parseQuestionAfkCommand
 } = require("../modules/afk/afkSystem");
-const { awardTrackedChatCoins } = require("../modules/shop/shopSystem");
-const { touchPrivateRoomActivity } = require("../modules/private-rooms/privateRoomSystem");
 const { handleAutoThreadMessage } = require("../modules/autothread/autoThreadSystem");
 const { trackMvpChatMessage } = require("../modules/mvp/mvpSystem");
 const { handleSocialWebhookBridgeMessage } = require("../modules/social-alerts/socialAlertSystem");
@@ -46,16 +44,9 @@ module.exports = {
     }
 
     // Track chat message di background (non-blocking) supaya command tidak ikut telat respon.
-    trackChatMessage(message, client)
-      .then((trackedChat) => {
-        if (trackedChat) {
-          return awardTrackedChatCoins(message, client);
-        }
-        return null;
-      })
-      .catch((error) => {
-        console.error("Failed to track chat message/coins:", error);
-      });
+    trackChatMessage(message, client).catch((error) => {
+      console.error("Failed to track chat message:", error);
+    });
 
     trackMvpChatMessage(message, client).catch((error) => {
       console.error("Failed to track MVP chat message:", error);
@@ -113,7 +104,6 @@ module.exports = {
 
     if (!context) {
       await notifyMentionedAfkUsers(message);
-      await touchPrivateRoomActivity(message, client);
       await handleAutoThreadMessage(message, client);
       await handleCountingMessage(message, client);
       await handleStickyMessage(message, client);

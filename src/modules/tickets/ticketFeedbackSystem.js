@@ -25,7 +25,7 @@ function getTicketTypeKey(channel) {
 
 function buildFeedbackPromptEmbed(guild) {
   return new EmbedBuilder()
-    .setColor("#111214")
+    .setColor("#38bdf8")
     .setTitle("Terima Kasih Sudah Menggunakan Loket Murphy")
     .setDescription([
       "Terima kasih sudah menggunakan fitur tiket di Murphy.",
@@ -34,7 +34,7 @@ function buildFeedbackPromptEmbed(guild) {
       "Nama staff/admin yang dinilai akan kamu isi sendiri di form feedback."
     ].join("\n"))
     .setFooter({
-      text: `${guild.name} • Feedback Pelayanan`
+      text: "Murphy. | path of our own. • Feedback Pelayanan"
     })
     .setTimestamp();
 }
@@ -102,7 +102,7 @@ function buildStarRating(rating) {
 
 function buildFeedbackResultEmbed({ guild, author, ticketType, staffName, rating, feedback }) {
   return new EmbedBuilder()
-    .setColor("#111214")
+    .setColor("#38bdf8")
     .setTitle("Feedback Loket Murphy")
     .setDescription([
       "Terima kasih sudah menggunakan loket Murphy.",
@@ -128,7 +128,7 @@ function buildFeedbackResultEmbed({ guild, author, ticketType, staffName, rating
       size: 256
     }))
     .setFooter({
-      text: `${guild.name} • Feedback Loket`
+      text: "Murphy. | path of our own. • Feedback Loket"
     })
     .setTimestamp();
 }

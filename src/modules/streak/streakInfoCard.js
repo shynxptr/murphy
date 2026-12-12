@@ -1,486 +1,416 @@
+const fs = require("node:fs");
 const path = require("node:path");
 const { AttachmentBuilder } = require("discord.js");
 const { Canvas, GlobalFonts, loadImage } = require("@napi-rs/canvas");
 
-const regularFontRegistered = GlobalFonts.registerFromPath("C:\\Windows\\Fonts\\segoeui.ttf", "Segoe UI");
-const boldFontRegistered = GlobalFonts.registerFromPath("C:\\Windows\\Fonts\\segoeuib.ttf", "Segoe UI Bold");
-const assetsDirectory = path.join(__dirname, "..", "..", "..", "assets", "streak-emojis");
+const BG_PATH = path.join(__dirname, "..", "..", "..", "assets", "mvp-bg.jpg");
+const ASSETS_DIR = path.join(__dirname, "..", "..", "..", "assets", "streak-emojis");
 
-function getFontFamily(weight = "normal") {
-  if (weight === "bold" && boldFontRegistered) {
-    return "Segoe UI Bold";
+const segoeRegular = fs.existsSync("C:\\Windows\\Fonts\\segoeui.ttf")
+  ? GlobalFonts.registerFromPath("C:\\Windows\\Fonts\\segoeui.ttf", "Segoe UI")
+  : false;
+const segoeBold = fs.existsSync("C:\\Windows\\Fonts\\segoeuib.ttf")
+  ? GlobalFonts.registerFromPath("C:\\Windows\\Fonts\\segoeuib.ttf", "Segoe UI Bold")
+  : false;
+const segoeSemibold = fs.existsSync("C:\\Windows\\Fonts\\seguisb.ttf")
+  ? GlobalFonts.registerFromPath("C:\\Windows\\Fonts\\seguisb.ttf", "Segoe UI Semibold")
+  : false;
+
+const FONT_REGULAR = segoeRegular ? '"Segoe UI", "DejaVu Sans", sans-serif' : '"DejaVu Sans", sans-serif';
+const FONT_SEMIBOLD = segoeSemibold
+  ? '"Segoe UI Semibold", "Segoe UI Bold", "DejaVu Sans", sans-serif'
+  : (segoeBold ? '"Segoe UI Bold", "DejaVu Sans", sans-serif' : '"DejaVu Sans", sans-serif');
+const FONT_BOLD = segoeBold ? '"Segoe UI Bold", "DejaVu Sans", sans-serif' : '"DejaVu Sans", sans-serif';
+
+let cachedBg = null;
+let bgLoaded = false;
+
+async function getBackgroundImage() {
+  if (bgLoaded) return cachedBg;
+  bgLoaded = true;
+  if (fs.existsSync(BG_PATH)) {
+    try {
+      cachedBg = await loadImage(BG_PATH);
+    } catch (err) {
+      console.error("[StreakInfo Card] Failed to load mvp-bg.jpg:", err);
+    }
   }
-
-  return regularFontRegistered ? "Segoe UI" : "sans-serif";
+  return cachedBg;
 }
 
-function drawRoundedRect(context, x, y, width, height, radius) {
-  context.beginPath();
-  context.moveTo(x + radius, y);
-  context.lineTo(x + width - radius, y);
-  context.quadraticCurveTo(x + width, y, x + width, y + radius);
-  context.lineTo(x + width, y + height - radius);
-  context.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
-  context.lineTo(x + radius, y + height);
-  context.quadraticCurveTo(x, y + height, x, y + height - radius);
-  context.lineTo(x, y + radius);
-  context.quadraticCurveTo(x, y, x + radius, y);
-  context.closePath();
+function drawRoundedRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
 }
 
-function fitText(context, value, maxWidth, fallback = "-") {
+function fitText(ctx, value, maxWidth, fallback = "-") {
   const text = String(value || fallback);
-
-  if (context.measureText(text).width <= maxWidth) {
-    return text;
-  }
-
+  if (ctx.measureText(text).width <= maxWidth) return text;
   let trimmed = text;
-
-  while (trimmed.length > 1 && context.measureText(`${trimmed}...`).width > maxWidth) {
+  while (trimmed.length > 1 && ctx.measureText(`${trimmed}...`).width > maxWidth) {
     trimmed = trimmed.slice(0, -1);
   }
-
   return `${trimmed}...`;
 }
 
-async function loadRemoteImage(url) {
-  const response = await fetch(url);
-
-  if (!response.ok) {
-    throw new Error(`Failed to fetch image: ${response.status}`);
-  }
-
-  return loadImage(Buffer.from(await response.arrayBuffer()));
+function drawSparkle(ctx, x, y, r, alpha = 0.85) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+  ctx.beginPath();
+  ctx.moveTo(0, -r);
+  ctx.quadraticCurveTo(0, 0, r, 0);
+  ctx.quadraticCurveTo(0, 0, 0, r);
+  ctx.quadraticCurveTo(0, 0, -r, 0);
+  ctx.quadraticCurveTo(0, 0, 0, -r);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
 }
 
 async function loadAvatarImage(user) {
-  const avatarUrl = user.displayAvatarURL({
-    extension: "png",
-    forceStatic: true,
-    size: 512
-  });
-
-  return loadRemoteImage(avatarUrl);
+  if (!user || typeof user.displayAvatarURL !== "function") return null;
+  const url = user.displayAvatarURL({ extension: "png", forceStatic: true, size: 256 });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) return null;
+    return await loadImage(Buffer.from(await res.arrayBuffer()));
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 async function loadTierFlameImage(assetFile) {
-  return loadImage(path.join(assetsDirectory, assetFile));
+  if (!assetFile) return null;
+  return loadImage(path.join(ASSETS_DIR, assetFile)).catch(() => null);
 }
 
-function drawBaseBackground(context, width, height) {
-  const baseGradient = context.createLinearGradient(0, 0, width, height);
-  baseGradient.addColorStop(0, "#080809");
-  baseGradient.addColorStop(0.38, "#101114");
-  baseGradient.addColorStop(1, "#070708");
-  context.fillStyle = baseGradient;
-  context.fillRect(0, 0, width, height);
+const AVATAR_GRADIENTS = [
+  ["#38bdf8", "#6366f1"],
+  ["#f472b6", "#a855f7"],
+  ["#2dd4bf", "#0ea5e9"],
+  ["#fb7185", "#f97316"],
+  ["#34d399", "#059669"]
+];
 
-  context.fillStyle = "rgba(255, 255, 255, 0.02)";
-  drawRoundedRect(context, 18, 18, width - 36, height - 36, 26);
-  context.fill();
-}
+function drawCircularAvatar(ctx, cx, cy, r, image, name, idx, ringColor, ringW = 3) {
+  ctx.save();
+  ctx.shadowColor = ringColor;
+  ctx.shadowBlur = 12;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r + ringW * 0.5, 0, Math.PI * 2);
+  ctx.strokeStyle = ringColor;
+  ctx.lineWidth = ringW;
+  ctx.stroke();
+  ctx.shadowBlur = 0;
 
-function drawAvatarAtmosphere(context, avatar, width, height) {
-  if (!avatar) {
-    return;
-  }
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.closePath();
+  ctx.clip();
 
-  context.save();
-  context.filter = "blur(48px)";
-  context.globalAlpha = 0.2;
-  context.drawImage(avatar, -40, -20, width * 0.62, height * 0.96);
-  context.globalAlpha = 0.12;
-  context.drawImage(avatar, width * 0.42, height * 0.02, width * 0.52, height * 0.82);
-  context.restore();
-
-  const overlay = context.createLinearGradient(0, 0, width, 0);
-  overlay.addColorStop(0, "rgba(0, 0, 0, 0.52)");
-  overlay.addColorStop(0.5, "rgba(0, 0, 0, 0.34)");
-  overlay.addColorStop(1, "rgba(0, 0, 0, 0.56)");
-  context.fillStyle = overlay;
-  context.fillRect(0, 0, width, height);
-}
-
-function drawShell(context, width, height) {
-  context.fillStyle = "rgba(10, 10, 12, 0.66)";
-  drawRoundedRect(context, 28, 28, width - 56, height - 56, 24);
-  context.fill();
-
-  context.strokeStyle = "rgba(255, 255, 255, 0.07)";
-  context.lineWidth = 1;
-  drawRoundedRect(context, 28, 28, width - 56, height - 56, 24);
-  context.stroke();
-
-  context.fillStyle = "rgba(255, 255, 255, 0.025)";
-  drawRoundedRect(context, 44, 44, width - 88, 158, 22);
-  context.fill();
-
-  context.fillStyle = "rgba(255, 255, 255, 0.02)";
-  drawRoundedRect(context, 44, 220, width - 88, height - 292, 22);
-  context.fill();
-
-  const accentGradient = context.createLinearGradient(0, 44, 0, height - 44);
-  accentGradient.addColorStop(0, "#38bdf8");
-  accentGradient.addColorStop(0.4, "#f97316");
-  accentGradient.addColorStop(1, "#facc15");
-  context.fillStyle = accentGradient;
-  drawRoundedRect(context, 44, 44, 6, height - 88, 3);
-  context.fill();
-}
-
-function drawProfileHeader(context, targetMember, metrics, avatar) {
-  const profileX = 72;
-  const profileY = 72;
-  const profileSize = 96;
-  const contentRight = 920;
-
-  context.save();
-  context.beginPath();
-  context.arc(profileX + (profileSize / 2), profileY + (profileSize / 2), profileSize / 2, 0, Math.PI * 2);
-  context.closePath();
-  context.clip();
-
-  if (avatar) {
-    context.drawImage(avatar, profileX, profileY, profileSize, profileSize);
+  if (image) {
+    ctx.drawImage(image, cx - r, cy - r, r * 2, r * 2);
   } else {
-    const fallback = context.createLinearGradient(profileX, profileY, profileX + profileSize, profileY + profileSize);
-    fallback.addColorStop(0, "#202124");
-    fallback.addColorStop(1, "#101113");
-    context.fillStyle = fallback;
-    context.fillRect(profileX, profileY, profileSize, profileSize);
-    context.fillStyle = "#ffffff";
-    context.font = `bold 42px "${getFontFamily("bold")}"`;
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-    context.fillText((targetMember.displayName || targetMember.user.username).charAt(0).toUpperCase(), profileX + (profileSize / 2), profileY + (profileSize / 2) + 2);
-    context.textAlign = "start";
-    context.textBaseline = "alphabetic";
+    const colors = AVATAR_GRADIENTS[idx % AVATAR_GRADIENTS.length];
+    const grad = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+    grad.addColorStop(0, colors[0]);
+    grad.addColorStop(1, colors[1]);
+    ctx.fillStyle = grad;
+    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+    const letter = String(name || "M").replace(/[^a-zA-Z0-9]/g, "").charAt(0).toUpperCase() || "M";
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `bold ${Math.round(r * 0.8)}px ${FONT_BOLD}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(letter, cx, cy + 1);
   }
-
-  context.restore();
-
-  context.strokeStyle = "rgba(255, 255, 255, 0.88)";
-  context.lineWidth = 4;
-  context.beginPath();
-  context.arc(profileX + (profileSize / 2), profileY + (profileSize / 2), (profileSize / 2) - 2, 0, Math.PI * 2);
-  context.stroke();
-
-  context.fillStyle = "#ffffff";
-  context.font = `bold 17px "${getFontFamily("bold")}"`;
-  context.fillText("MURPHY STREAK", 194, 88);
-
-  context.fillStyle = "#f4f4f5";
-  context.font = `bold 34px "${getFontFamily("bold")}"`;
-  context.fillText(fitText(context, targetMember.displayName || targetMember.user.username, 380), 194, 128);
-
-  context.fillStyle = "#c3c6cb";
-  context.font = `18px "${getFontFamily()}"`;
-  context.fillText(`@${fitText(context, targetMember.user.username, 180)}`, 194, 156);
-
-  context.fillStyle = "#8b9098";
-  context.font = `15px "${getFontFamily()}"`;
-  context.fillText("Bond tracker yang nyala di server Murphy.", 194, 182);
-
-  const chips = [
-    { label: `Partner ${metrics.totalPartners}`, color: "rgba(56, 189, 248, 0.16)", border: "rgba(56, 189, 248, 0.35)" },
-    { label: `Halaman ${metrics.page}/${metrics.totalPages}`, color: "rgba(249, 115, 22, 0.15)", border: "rgba(249, 115, 22, 0.32)" },
-    { label: `Top ${metrics.topStreak}`, color: "rgba(250, 204, 21, 0.14)", border: "rgba(250, 204, 21, 0.28)" }
-  ];
-
-  context.font = `bold 15px "${getFontFamily("bold")}"`;
-  const chipGap = 10;
-  const chipWidths = chips.map((chip) => Math.max(98, context.measureText(chip.label).width + 28));
-  const totalChipWidth = chipWidths.reduce((sum, width) => sum + width, 0) + (chipGap * (chipWidths.length - 1));
-  let chipX = contentRight - totalChipWidth;
-
-  for (const [index, chip] of chips.entries()) {
-    const chipWidth = chipWidths[index];
-    context.fillStyle = chip.color;
-    drawRoundedRect(context, chipX, 78, chipWidth, 34, 17);
-    context.fill();
-    context.strokeStyle = chip.border;
-    context.lineWidth = 1;
-    drawRoundedRect(context, chipX, 78, chipWidth, 34, 17);
-    context.stroke();
-    context.fillStyle = "#f8fafc";
-    context.fillText(chip.label, chipX + 14, 100);
-    chipX += chipWidth + chipGap;
-  }
-
-  context.strokeStyle = "rgba(255, 255, 255, 0.08)";
-  context.lineWidth = 1;
-  context.beginPath();
-  context.moveTo(194, 188);
-  context.lineTo(contentRight, 188);
-  context.stroke();
+  ctx.restore();
 }
 
-function drawStatusChip(context, x, y, width, height, completedToday) {
-  const fill = completedToday ? "rgba(34, 197, 94, 0.18)" : "rgba(239, 68, 68, 0.16)";
-  const border = completedToday ? "rgba(34, 197, 94, 0.32)" : "rgba(239, 68, 68, 0.3)";
-  const label = completedToday ? "Nyala Hari Ini" : "Belum Nyala";
-
-  context.fillStyle = fill;
-  drawRoundedRect(context, x, y, width, height, 16);
-  context.fill();
-
-  context.strokeStyle = border;
-  context.lineWidth = 1;
-  drawRoundedRect(context, x, y, width, height, 16);
-  context.stroke();
-
-  context.fillStyle = completedToday ? "#bbf7d0" : "#fecaca";
-  context.font = `bold 14px "${getFontFamily("bold")}"`;
-  context.textAlign = "center";
-  context.textBaseline = "middle";
-  context.fillText(label, x + (width / 2), y + (height / 2) + 1);
-  context.textAlign = "start";
-  context.textBaseline = "alphabetic";
-}
-
-function drawRankBadge(context, x, y, rank) {
-  const highlight = rank === 1
-    ? { fill: "rgba(250, 204, 21, 0.18)", text: "#fde68a" }
-    : rank === 2
-      ? { fill: "rgba(148, 163, 184, 0.16)", text: "#e2e8f0" }
-      : rank === 3
-        ? { fill: "rgba(251, 146, 60, 0.16)", text: "#fdba74" }
-        : { fill: "rgba(255, 255, 255, 0.06)", text: "#d4d4d8" };
-
-  context.fillStyle = highlight.fill;
-  drawRoundedRect(context, x, y, 54, 38, 14);
-  context.fill();
-  context.fillStyle = highlight.text;
-  context.font = `bold 17px "${getFontFamily("bold")}"`;
-  context.textAlign = "center";
-  context.textBaseline = "middle";
-  context.fillText(`#${rank}`, x + 27, y + 20);
-  context.textAlign = "start";
-  context.textBaseline = "alphabetic";
-}
-
-function getTopRowStyle(rank) {
-  if (rank === 1) {
-    return {
-      fill: "rgba(250, 204, 21, 0.085)",
-      border: "rgba(250, 204, 21, 0.24)",
-      glow: "rgba(250, 204, 21, 0.18)"
-    };
-  }
-
-  if (rank === 2) {
-    return {
-      fill: "rgba(148, 163, 184, 0.07)",
-      border: "rgba(203, 213, 225, 0.18)",
-      glow: "rgba(148, 163, 184, 0.12)"
-    };
-  }
-
-  if (rank === 3) {
-    return {
-      fill: "rgba(251, 146, 60, 0.08)",
-      border: "rgba(251, 146, 60, 0.2)",
-      glow: "rgba(251, 146, 60, 0.14)"
-    };
-  }
-
-  return null;
-}
-
-function drawPartnerAvatar(context, avatar, x, y, size, fallbackLetter) {
-  context.save();
-  context.beginPath();
-  context.arc(x + (size / 2), y + (size / 2), size / 2, 0, Math.PI * 2);
-  context.closePath();
-  context.clip();
-
-  if (avatar) {
-    context.drawImage(avatar, x, y, size, size);
-  } else {
-    const fallback = context.createLinearGradient(x, y, x + size, y + size);
-    fallback.addColorStop(0, "#222327");
-    fallback.addColorStop(1, "#0e1013");
-    context.fillStyle = fallback;
-    context.fillRect(x, y, size, size);
-    context.fillStyle = "#ffffff";
-    context.font = `bold 22px "${getFontFamily("bold")}"`;
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-    context.fillText(fallbackLetter, x + (size / 2), y + (size / 2) + 1);
-    context.textAlign = "start";
-    context.textBaseline = "alphabetic";
-  }
-
-  context.restore();
-
-  context.strokeStyle = "rgba(255, 255, 255, 0.14)";
-  context.lineWidth = 2;
-  context.beginPath();
-  context.arc(x + (size / 2), y + (size / 2), (size / 2) - 1, 0, Math.PI * 2);
-  context.stroke();
-}
-
-function drawEntryRow(context, entry, index, partnerAvatar, flameImage) {
-  const rowX = 60;
-  const rowY = 236 + (index * 64);
-  const rowWidth = 860;
-  const rowHeight = 56;
-  const avatarX = rowX + 82;
-  const nameX = rowX + 136;
-  const statusWidth = 148;
-  const statusX = rowX + rowWidth - statusWidth - 16;
-  const bestX = statusX - 72;
-  const flameX = bestX - 34;
-  const streakValueX = flameX - 10;
-  const currentStreakText = String(entry.currentStreak || 0);
-  const bestStreakText = `(${entry.bestStreak || 0})`;
-  const topRowStyle = getTopRowStyle(entry.rank);
-
-  if (topRowStyle) {
-    context.save();
-    context.shadowColor = topRowStyle.glow;
-    context.shadowBlur = 18;
-    context.fillStyle = topRowStyle.fill;
-    drawRoundedRect(context, rowX, rowY, rowWidth, rowHeight, 18);
-    context.fill();
-    context.restore();
-
-    context.strokeStyle = topRowStyle.border;
-    context.lineWidth = 1;
-    drawRoundedRect(context, rowX, rowY, rowWidth, rowHeight, 18);
-    context.stroke();
-  } else {
-    context.fillStyle = index % 2 === 0 ? "rgba(255, 255, 255, 0.03)" : "rgba(255, 255, 255, 0.018)";
-    drawRoundedRect(context, rowX, rowY, rowWidth, rowHeight, 18);
-    context.fill();
-  }
-
-  context.fillStyle = "rgba(255, 255, 255, 0.015)";
-  drawRoundedRect(context, rowX, rowY, rowWidth, rowHeight, 18);
-  context.fill();
-
-  drawRankBadge(context, rowX + 14, rowY + 8, entry.rank);
-  drawPartnerAvatar(
-    context,
-    partnerAvatar,
-    avatarX,
-    rowY + 7,
-    42,
-    (entry.partnerName || "?").charAt(0).toUpperCase()
-  );
-
-  context.fillStyle = "#f5f6f7";
-  context.font = `bold 20px "${getFontFamily("bold")}"`;
-  context.fillText(fitText(context, entry.partnerName, 290), nameX, rowY + 24);
-
-  context.fillStyle = "#9ea4ae";
-  context.font = `14px "${getFontFamily()}"`;
-  context.fillText(fitText(context, entry.partnerHandle, 220), nameX, rowY + 43);
-
-  context.fillStyle = "#ffffff";
-  context.font = `bold 24px "${getFontFamily("bold")}"`;
-  context.textAlign = "right";
-  context.fillText(currentStreakText, streakValueX, rowY + 35);
-  context.textAlign = "start";
-
-  if (flameImage) {
-    context.drawImage(flameImage, flameX, rowY + 14, 28, 28);
-  }
-
-  context.fillStyle = "#b2b8c2";
-  context.font = `15px "${getFontFamily()}"`;
-  context.fillText(bestStreakText, bestX, rowY + 34);
-
-  drawStatusChip(context, statusX, rowY + 11, statusWidth, 34, entry.completedToday);
-}
-
-function drawEmptyState(context) {
-  context.fillStyle = "#f7f7f7";
-  context.font = `bold 28px "${getFontFamily("bold")}"`;
-  context.textAlign = "center";
-  context.fillText("Belum ada partner streak yang aktif.", 490, 376);
-
-  context.fillStyle = "#9aa1ab";
-  context.font = `18px "${getFontFamily()}"`;
-  context.fillText("Mulai dari channel streak dengan format `streak @user`.", 490, 410);
-  context.textAlign = "start";
-}
-
-function drawFooter(context, totalPartners) {
-  context.fillStyle = "rgba(255, 255, 255, 0.06)";
-  context.beginPath();
-  context.moveTo(60, 680);
-  context.lineTo(920, 680);
-  context.strokeStyle = "rgba(255, 255, 255, 0.06)";
-  context.lineWidth = 1;
-  context.stroke();
-
-  context.fillStyle = "#c5c9d1";
-  context.font = `15px "${getFontFamily()}"`;
-  context.fillText(`Total partner aktif: ${totalPartners}`, 72, 706);
-
-  context.textAlign = "right";
-  context.fillStyle = "#8f96a0";
-  context.fillText("Murphy Bond Tracker", 920, 706);
-  context.textAlign = "start";
-}
-
-async function createStreakInfoCard({ targetMember, entries, page, totalPages, totalPartners }) {
-  const width = 980;
-  const height = 750;
-  const canvas = new Canvas(width, height);
-  const context = canvas.getContext("2d");
+async function createStreakInfoCard({ targetMember, entries = [], page = 1, totalPages = 1, totalPartners = 0 }) {
+  const W = 1280;
+  const H = 740;
+  const canvas = new Canvas(W, H);
+  const ctx = canvas.getContext("2d");
 
   const topStreak = entries.length ? Math.max(...entries.map((entry) => entry.currentStreak || 0)) : 0;
-  const allFlameAssets = [...new Set(entries.map((entry) => entry.tier.assetFile))];
+  const allFlameAssets = [...new Set(entries.map((entry) => entry.tier?.assetFile).filter(Boolean))];
 
-  const [targetAvatar, ...loadedAssets] = await Promise.all([
-    loadAvatarImage(targetMember.user).catch(() => null),
-    ...allFlameAssets.map((assetFile) => loadTierFlameImage(assetFile).catch(() => null)),
+  const [bg, targetAvatar, ...loadedAssets] = await Promise.all([
+    getBackgroundImage(),
+    loadAvatarImage(targetMember?.user).catch(() => null),
+    ...allFlameAssets.map((f) => loadTierFlameImage(f)),
     ...entries.map((entry) => loadAvatarImage(entry.partnerUser).catch(() => null))
   ]);
 
   const flameMap = new Map();
+  allFlameAssets.forEach((f, idx) => flameMap.set(f, loadedAssets[idx]));
+
   const partnerAvatarMap = new Map();
-  const assetCount = allFlameAssets.length;
-
-  allFlameAssets.forEach((assetFile, index) => {
-    flameMap.set(assetFile, loadedAssets[index]);
+  entries.forEach((entry, idx) => {
+    if (entry.partnerUser?.id) {
+      partnerAvatarMap.set(entry.partnerUser.id, loadedAssets[allFlameAssets.length + idx]);
+    }
   });
 
-  entries.forEach((entry, index) => {
-    partnerAvatarMap.set(entry.partnerUser.id, loadedAssets[assetCount + index]);
+  // 1. Sky Background
+  if (bg) {
+    const scale = Math.max(W / bg.width, H / bg.height);
+    const drawW = bg.width * scale;
+    const drawH = bg.height * scale;
+    ctx.drawImage(bg, (W - drawW) / 2, (H - drawH) * 0.62, drawW, drawH);
+  } else {
+    const fallbackBg = ctx.createLinearGradient(0, 0, W, H);
+    fallbackBg.addColorStop(0, "#1d4ed8");
+    fallbackBg.addColorStop(1, "#60a5fa");
+    ctx.fillStyle = fallbackBg;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  const atmos = ctx.createLinearGradient(0, 0, W, H);
+  atmos.addColorStop(0.0, "rgba(10, 44, 96, 0.30)");
+  atmos.addColorStop(0.5, "rgba(14, 58, 122, 0.14)");
+  atmos.addColorStop(1.0, "rgba(10, 32, 74, 0.34)");
+  ctx.fillStyle = atmos;
+  ctx.fillRect(0, 0, W, H);
+
+  drawRoundedRect(ctx, 18, 18, W - 36, H - 36, 26);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // 2. Header
+  drawSparkle(ctx, 50, 56, 8, 0.85);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "rgba(240, 249, 255, 0.94)";
+  ctx.font = `600 15px ${FONT_SEMIBOLD}`;
+  ctx.fillText("Murphy. | path of our own.   •   Bond & Streak Tracker", 68, 56);
+
+  ctx.save();
+  ctx.shadowColor = "rgba(8, 28, 66, 0.40)";
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 3;
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `bold 38px ${FONT_BOLD}`;
+  ctx.fillText("MURPHY STREAK INFO", 46, 96);
+  ctx.restore();
+
+  // Top-right Page Pill
+  const pPillW = 240;
+  const pPillH = 48;
+  const pPillX = W - 46 - pPillW;
+  const pPillY = 52;
+  drawRoundedRect(ctx, pPillX, pPillY, pPillW, pPillH, 15);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.48)";
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `bold 16px ${FONT_BOLD}`;
+  ctx.fillText(`HALAMAN ${page} / ${totalPages}`, pPillX + pPillW / 2, pPillY + pPillH / 2 + 1);
+
+  // 3. LEFT COLUMN: Member Profile Card (x=46, w=380, y=132, h=544)
+  const leftX = 46;
+  const leftW = 380;
+  const topY = 132;
+  const leftH = 544;
+
+  ctx.save();
+  drawRoundedRect(ctx, leftX, topY, leftW, leftH, 24);
+  const profGrad = ctx.createLinearGradient(leftX, topY, leftX, topY + leftH);
+  profGrad.addColorStop(0, "rgba(15, 38, 82, 0.68)");
+  profGrad.addColorStop(1, "rgba(10, 24, 56, 0.78)");
+  ctx.fillStyle = profGrad;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.34)";
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.restore();
+
+  const pCx = leftX + leftW / 2;
+  const displayName = targetMember?.displayName || targetMember?.user?.username || "Member";
+  const username = targetMember?.user?.username || "user";
+  drawCircularAvatar(ctx, pCx, topY + 110, 66, targetAvatar, displayName, 0, "#38bdf8", 4);
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#ffffff";
+  ctx.font = `bold 26px ${FONT_BOLD}`;
+  ctx.fillText(fitText(ctx, displayName, leftW - 44), pCx, topY + 214);
+
+  ctx.fillStyle = "rgba(203, 224, 255, 0.82)";
+  ctx.font = `400 16px ${FONT_REGULAR}`;
+  ctx.fillText(fitText(ctx, `@${username}`, leftW - 44), pCx, topY + 244);
+
+  // 2 Stat Cards stacked inside profile panel
+  const stats = [
+    { label: "TOTAL PARTNER AKTIF", value: `${totalPartners} Partner`, accent: "#38bdf8" },
+    { label: "TOP STREAK SAAT INI", value: `${topStreak} Hari`, accent: "#fde047" }
+  ];
+
+  stats.forEach((st, idx) => {
+    const sy = topY + 286 + idx * 102;
+    drawRoundedRect(ctx, leftX + 26, sy, leftW - 52, 84, 16);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.10)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(219, 234, 254, 0.78)";
+    ctx.font = `600 12.5px ${FONT_SEMIBOLD}`;
+    ctx.fillText(st.label, pCx, sy + 27);
+
+    ctx.fillStyle = st.accent;
+    ctx.font = `bold 25px ${FONT_BOLD}`;
+    ctx.fillText(st.value, pCx, sy + 57);
   });
 
-  drawBaseBackground(context, width, height);
-  drawAvatarAtmosphere(context, targetAvatar, width, height);
-  drawShell(context, width, height);
-  drawProfileHeader(context, targetMember, {
-    totalPartners,
-    page,
-    totalPages,
-    topStreak
-  }, targetAvatar);
+  ctx.fillStyle = "rgba(219, 234, 254, 0.72)";
+  ctx.font = `400 13px ${FONT_REGULAR}`;
+  ctx.fillText("Ketik fstreak @partner tiap hari", pCx, topY + leftH - 26);
+
+  // 4. RIGHT COLUMN: Partner List (up to 7 rows)
+  const rightX = leftX + leftW + 22;
+  const rightW = W - 46 - rightX;
 
   if (!entries.length) {
-    drawEmptyState(context);
+    drawRoundedRect(ctx, rightX, topY, rightW, leftH, 24);
+    ctx.fillStyle = "rgba(12, 32, 68, 0.56)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `bold 26px ${FONT_BOLD}`;
+    ctx.fillText("Belum Ada Partner Streak", rightX + rightW / 2, topY + leftH / 2 - 18);
+    ctx.fillStyle = "rgba(219, 234, 254, 0.85)";
+    ctx.font = `400 16px ${FONT_REGULAR}`;
+    ctx.fillText("Mention temanmu dengan fstreak @user untuk memulai!", rightX + rightW / 2, topY + leftH / 2 + 22);
   } else {
-    entries.forEach((entry, index) => {
-      drawEntryRow(
-        context,
-        entry,
-        index,
-        partnerAvatarMap.get(entry.partnerUser.id) || null,
-        flameMap.get(entry.tier.assetFile)
+    const visible = entries.slice(0, 7);
+    const rowH = 68;
+    const rowGap = 11.3;
+
+    visible.forEach((entry, idx) => {
+      const rowY = topY + idx * (rowH + rowGap);
+      const isTop = entry.rank <= 3;
+
+      drawRoundedRect(ctx, rightX, rowY, rightW, rowH, 16);
+      ctx.fillStyle = isTop ? "rgba(15, 38, 82, 0.66)" : "rgba(12, 32, 68, 0.54)";
+      ctx.fill();
+      ctx.strokeStyle = entry.rank === 1
+        ? "rgba(251, 191, 36, 0.72)"
+        : "rgba(255, 255, 255, 0.28)";
+      ctx.lineWidth = entry.rank === 1 ? 1.6 : 1.1;
+      ctx.stroke();
+
+      // Rank badge
+      const rBoxX = rightX + 14;
+      const rBoxY = rowY + (rowH - 38) / 2;
+      drawRoundedRect(ctx, rBoxX, rBoxY, 48, 38, 11);
+      ctx.fillStyle = entry.rank === 1 ? "rgba(251, 191, 36, 0.25)" : "rgba(255, 255, 255, 0.16)";
+      ctx.fill();
+      ctx.fillStyle = entry.rank === 1 ? "#fde047" : "#ffffff";
+      ctx.font = `bold 18px ${FONT_BOLD}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`#${entry.rank}`, rBoxX + 24, rBoxY + 19);
+
+      // Partner avatar
+      const avX = rBoxX + 78;
+      const avY = rowY + rowH / 2;
+      const pName = entry.partnerName || entry.partnerUser?.username || "Partner";
+      drawCircularAvatar(ctx, avX, avY, 22, partnerAvatarMap.get(entry.partnerUser?.id), pName, idx, "rgba(255, 255, 255, 0.65)", 2.2);
+
+      // Status pill far right
+      const stW = 132;
+      const stH = 34;
+      const stX = rightX + rightW - stW - 14;
+      const stY = rowY + (rowH - stH) / 2;
+      drawRoundedRect(ctx, stX, stY, stW, stH, 11);
+      ctx.fillStyle = entry.completedToday ? "rgba(34, 197, 94, 0.24)" : "rgba(239, 68, 68, 0.22)";
+      ctx.fill();
+      ctx.strokeStyle = entry.completedToday ? "rgba(134, 239, 172, 0.48)" : "rgba(252, 165, 165, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = entry.completedToday ? "#bbf7d0" : "#fecaca";
+      ctx.font = `bold 13.5px ${FONT_BOLD}`;
+      ctx.textAlign = "center";
+      ctx.fillText(entry.completedToday ? "Nyala Hari Ini" : "Belum Nyala", stX + stW / 2, stY + stH / 2 + 1);
+
+      // Flame + Streak count pill left of status
+      const flW = 118;
+      const flX = stX - flW - 12;
+      drawRoundedRect(ctx, flX, stY, flW, stH, 11);
+      ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(186, 230, 253, 0.42)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      const flame = flameMap.get(entry.tier?.assetFile);
+      if (flame) {
+        ctx.drawImage(flame, flX + 10, stY + 5, 24, 24);
+      }
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `bold 16.5px ${FONT_BOLD}`;
+      ctx.textAlign = "center";
+      ctx.fillText(`${entry.currentStreak || 0}d`, flX + flW / 2 + (flame ? 12 : 0), stY + stH / 2 + 1);
+
+      // Name & Best streak
+      const txtX = avX + 34;
+      const maxNameW = Math.max(140, flX - txtX - 16);
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `bold 19px ${FONT_BOLD}`;
+      ctx.fillText(fitText(ctx, pName, maxNameW), txtX, rowY + 24);
+
+      ctx.fillStyle = "rgba(219, 234, 254, 0.85)";
+      ctx.font = `400 13.5px ${FONT_REGULAR}`;
+      ctx.fillText(
+        fitText(ctx, `@${entry.partnerHandle || entry.partnerUser?.username || "-"}   •   Best ${entry.bestStreak || 0} hari`, maxNameW),
+        txtX,
+        rowY + 47
       );
     });
   }
 
-  drawFooter(context, totalPartners);
+  // Footer
+  const footY = H - 46;
+  ctx.fillStyle = "rgba(240, 249, 255, 0.90)";
+  ctx.font = `600 13.5px ${FONT_SEMIBOLD}`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(`Total ${totalPartners} partner aktif  •  Gunakan finfostreak [@user] [halaman]`, 46, footY);
 
-  return new AttachmentBuilder(await canvas.encode("png"), {
-    name: "murphy-infostreak.png"
+  ctx.textAlign = "right";
+  ctx.fillStyle = "rgba(224, 242, 254, 0.92)";
+  ctx.fillText("Murphy Bond Tracker  •  Murphy. | path of our own.", W - 46, footY);
+
+  return new AttachmentBuilder(await canvas.encode("jpeg", 92), {
+    name: "murphy-infostreak.jpg"
   });
 }
 
