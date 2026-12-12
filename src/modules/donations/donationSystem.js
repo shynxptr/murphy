@@ -178,9 +178,9 @@ function buildDonationStatusEmbed(guild, client) {
         inline: false
       },
       {
-        name: "Link Leaderboard Top Donatur",
+        name: "Link Leaderboard Top Spender",
         value: boardUrl
-          ? `[Terhubung ke Top Donatur Board](${boardUrl})`
+          ? `[Terhubung ke Top Spender Board](${boardUrl})`
           : "Belum diatur (set dulu via `fsetleaderboardchannel #channel`)",
         inline: false
       },
@@ -400,7 +400,7 @@ function buildDonationActionRow(boardUrl, supportUrl) {
     buttons.push(
       new ButtonBuilder()
         .setStyle(ButtonStyle.Link)
-        .setLabel("Lihat Top Donatur")
+        .setLabel("Lihat Top Spender")
         .setEmoji("🏆")
         .setURL(boardUrl)
     );
@@ -530,11 +530,11 @@ async function publishDonationAnnouncement(guild, client, {
 
   const donorDisplay = donorMember ? `<@${donorMember.id}>` : `**${resolvedName.replace(/[@`*_~|<>]/g, "")}**`;
   const headline = isNewLeader
-    ? `👑 **NEW #1 TOP DONATUR!** Terima kasih ${donorDisplay} atas donasi **${formatRupiah(amount)}** untuk Murphy!`
+    ? `👑 **NEW #1 TOP SPENDER!** Terima kasih ${donorDisplay} atas donasi **${formatRupiah(amount)}** untuk Murphy!`
     : `✨ Terima kasih ${donorDisplay} atas donasi **${formatRupiah(amount)}** untuk Murphy!`;
 
   const subLine = donorMember && rankInfo.rank
-    ? `Total akumulasi: **${formatRupiah(rankInfo.amount)}** • Peringkat **#${rankInfo.rank}** di Top Donatur.`
+    ? `Total akumulasi: **${formatRupiah(rankInfo.amount)}** • Peringkat **#${rankInfo.rank}** di Top Spender.`
     : "";
 
   const contentLines = [
@@ -647,7 +647,7 @@ async function setDonationSupportUrl(interaction) {
         "Tombol Support Diperbarui",
         rawUrl
           ? `Tombol kedua **💙 Ikut Support** akan mengarah ke: ${rawUrl}`
-          : "Tombol kedua **Ikut Support** dihapus (hanya tampil tombol **Lihat Top Donatur**)."
+          : "Tombol kedua **Ikut Support** dihapus (hanya tampil tombol **Lihat Top Spender**)."
       )
     ],
     flags: MessageFlags.Ephemeral
@@ -690,8 +690,8 @@ async function showDonationWebhookInfo(interaction, client, forceRotate = false)
       "**Universal JSON** *(custom / n8n / Zapier)*:",
       `\`${universalUrl}\``,
       "",
-      "**Cara agar otomatis masuk Leaderboard Top Donatur:**",
-      "Minta donatur tulis `@username` Discord-nya di kolom **Nama** atau **Pesan** donasi (contoh: `Buat VPS @sensen`). Bot otomatis mencocokkan member, menambah poin Top Donatur, refresh board, dan kirim kartu announce!"
+      "**Cara agar otomatis masuk Leaderboard Top Spender:**",
+      "Minta donatur tulis `@username` Discord-nya di kolom **Nama** atau **Pesan** donasi (contoh: `Buat VPS @sensen`). Bot otomatis mencocokkan member, menambah poin Top Spender, refresh board, dan kirim kartu announce!"
     ].join("\n"))
     .setFooter({ text: `Port Webhook: ${port} • Jangan lupa buka TCP:${port} di firewall VPS` })
     .setTimestamp();
@@ -762,11 +762,11 @@ async function handleQuickDonationSlash(interaction, client) {
     );
     lines.push(
       result.refreshedBoard
-        ? "Board **Top Donatur** sudah otomatis ter-refresh & terhubung di tombol announce."
+        ? "Board **Top Spender** sudah otomatis ter-refresh & terhubung di tombol announce."
         : "Leaderboard channel belum diset (`fsetleaderboardchannel #channel`), jadi tombol leaderboard belum aktif."
     );
   } else {
-    lines.push("Top Donatur tidak ikut ditambah karena donatur tidak ditautkan ke member Discord.");
+    lines.push("Top Spender tidak ikut ditambah karena donatur tidak ditautkan ke member Discord.");
   }
 
   await interaction.editReply({
@@ -887,10 +887,10 @@ async function handleDonationModalSubmit(interaction, client) {
       `Total donasi <@${result.donorMember.id}> sekarang **${formatRupiah(result.rankInfo.amount)}** (Peringkat **#${result.rankInfo.rank}**).`
     );
     if (!result.refreshedBoard) {
-      responseLines.push("Panel Top Donatur belum ikut diperbarui karena channel leaderboard belum diset.");
+      responseLines.push("Panel Top Spender belum ikut diperbarui karena channel leaderboard belum diset.");
     }
   } else {
-    responseLines.push("Top Donatur tidak diupdate otomatis karena donatur belum ditautkan ke member server.");
+    responseLines.push("Top Spender tidak diupdate otomatis karena donatur belum ditautkan ke member server.");
   }
 
   await interaction.editReply({

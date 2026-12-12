@@ -275,7 +275,7 @@ async function createDonationCard({
   ctx.shadowOffsetY = 3;
   ctx.fillStyle = isNewLeader ? "#fef08a" : "#ffffff";
   ctx.font = `bold 38px ${FONT_BOLD}`;
-  ctx.fillText(isNewLeader ? "NEW #1 TOP DONATUR!" : "TERIMA KASIH DONATUR!", 46, 94);
+  ctx.fillText(isNewLeader ? "NEW #1 TOP SPENDER!" : "TERIMA KASIH DONATUR!", 46, 94);
   ctx.restore();
 
   // Top-right subtle source & date badge
@@ -357,14 +357,14 @@ async function createDonationCard({
   ctx.fillStyle = "#ffffff";
   ctx.font = `bold 24px ${FONT_BOLD}`;
   const rankTitle = isLinkedMember && rank
-    ? `TOP #${rank} DONATUR`
+    ? `TOP #${rank} SPENDER`
     : "SUPPORTER MURPHY";
   ctx.fillText(rankTitle, lCx, rankBoxY + 56);
 
   ctx.fillStyle = "rgba(224, 242, 254, 0.86)";
   ctx.font = `400 13px ${FONT_REGULAR}`;
   const rankSub = isLinkedMember && rank
-    ? (rank === 1 ? "Memimpin Klasemen Top Donatur" : `Selisih ${formatRupiah(gapToFirst)} ke #1`)
+    ? (rank === 1 ? "Memimpin Klasemen Top Spender" : `Selisih ${formatRupiah(gapToFirst)} ke #1`)
     : "Terima kasih atas dukungannya";
   ctx.fillText(fitText(ctx, rankSub, leftW - 76), lCx, rankBoxY + 79);
 
@@ -460,7 +460,7 @@ async function createDonationCard({
   ctx.fillStyle = "rgba(240, 249, 255, 0.90)";
   ctx.font = `600 13.5px ${FONT_SEMIBOLD}`;
   ctx.textAlign = "left";
-  ctx.fillText("Klik tombol di bawah untuk cek klasemen Leaderboard Top Donatur", 46, footY);
+  ctx.fillText("Klik tombol di bawah untuk cek klasemen Leaderboard Top Spender", 46, footY);
 
   ctx.textAlign = "right";
   ctx.fillStyle = "rgba(224, 242, 254, 0.92)";

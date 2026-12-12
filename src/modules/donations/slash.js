@@ -17,7 +17,7 @@ const {
 
 const slashData = new SlashCommandBuilder()
   .setName("donasi")
-  .setDescription("Kelola announce donasi (Hybrid Manual + Webhook) & Top Donatur")
+  .setDescription("Kelola announce donasi (Hybrid Manual + Webhook) & Top Spender")
   .setDMPermission(false)
   .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
   .addSubcommand((subcommand) =>
@@ -27,7 +27,7 @@ const slashData = new SlashCommandBuilder()
       .addUserOption((option) =>
         option
           .setName("member")
-          .setDescription("Member donatur (agar total & ranking Top Donatur otomatis update)")
+          .setDescription("Member donatur (agar total & ranking Top Spender otomatis update)")
           .setRequired(false)
       )
       .addStringOption((option) =>

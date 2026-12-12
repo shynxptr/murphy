@@ -6,10 +6,10 @@ const {
 
 module.exports = {
   name: "refreshdonaturboard",
-  description: "Refresh manual panel top donatur.",
-  aliases: ["refreshdonatur", "refreshdonorboard"],
+  description: "Refresh manual panel Top Spender.",
+  aliases: ["refreshspenderboard", "refreshspender", "refreshdonatur", "refreshdonorboard"],
   category: "admin",
-  usage: "refreshdonaturboard",
+  usage: "refreshspenderboard",
   async execute(message, args, client) {
     if (!message.member.permissions.has(PermissionFlagsBits.ManageGuild)) {
       await replyWithTemporaryMessage(message, "Kamu butuh permission Manage Server untuk command ini.", client);
@@ -21,8 +21,8 @@ module.exports = {
     await replyWithTemporaryMessage(
       message,
       refreshed
-        ? "Panel top donatur berhasil diperbarui."
-        : "Panel top donatur belum bisa diperbarui. Pastikan channel leaderboard sudah diset.",
+        ? "Panel Top Spender berhasil diperbarui."
+        : "Panel Top Spender belum bisa diperbarui. Pastikan channel leaderboard sudah diset.",
       client
     );
   }

@@ -16,10 +16,10 @@ function parseAmount(raw) {
 
 module.exports = {
   name: "setdonatur",
-  description: "Set nominal donatur untuk leaderboard manual.",
-  aliases: ["setdonor", "setdonation"],
+  description: "Set nominal Top Spender untuk leaderboard manual.",
+  aliases: ["setspender", "setdonor", "setdonation"],
   category: "admin",
-  usage: "setdonatur @user <amount>",
+  usage: "setspender @user <amount>",
   async execute(message, args, client) {
     if (!message.member.permissions.has(PermissionFlagsBits.ManageGuild)) {
       await replyWithTemporaryMessage(message, "Kamu butuh permission Manage Server untuk command ini.", client);
@@ -45,8 +45,8 @@ module.exports = {
     await replyWithTemporaryMessage(
       message,
       refreshed
-        ? `Nominal donatur untuk <@${userId}> diset ke **Rp ${new Intl.NumberFormat("id-ID").format(amount)}** dan Top Donatur board sudah otomatis di-refresh.`
-        : `Nominal donatur untuk <@${userId}> diset ke **Rp ${new Intl.NumberFormat("id-ID").format(amount)}**. Jalankan \`frefreshdonaturboard\` untuk update panel.`,
+        ? `Nominal Top Spender untuk <@${userId}> diset ke **Rp ${new Intl.NumberFormat("id-ID").format(amount)}** dan panel Top Spender sudah otomatis di-refresh.`
+        : `Nominal Top Spender untuk <@${userId}> diset ke **Rp ${new Intl.NumberFormat("id-ID").format(amount)}**. Jalankan \`frefreshspenderboard\` untuk update panel.`,
       client
     );
   }

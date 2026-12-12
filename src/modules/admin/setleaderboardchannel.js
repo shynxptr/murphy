@@ -9,7 +9,7 @@ const { setStreakTopChannel } = require("../streak/streakSystem");
 
 module.exports = {
   name: "setleaderboardchannel",
-  description: "Atur channel hub untuk panel top streak, chat, voice, booster, dan donatur.",
+  description: "Atur channel hub untuk panel top streak, chat, voice, booster, dan top spender.",
   aliases: ["setleaderboardhub", "setlbchannel"],
   category: "admin",
   usage: "setleaderboardchannel [#channel]",

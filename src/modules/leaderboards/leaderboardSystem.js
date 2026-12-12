@@ -66,12 +66,12 @@ const BOARD_META = {
   },
   donator: {
     key: "donator",
-    title: "Top Donatur",
-    kicker: "MURPHY TOP DONATUR",
+    title: "Top Spender",
+    kicker: "MURPHY TOP SPENDER",
     subtitle: "Leaderboard akumulasi donasi yang dicatat admin dan bot.",
     accentColor: "#f59e0b",
-    footerRight: "Donatur Board",
-    fileName: "murphy-top-donatur.png"
+    footerRight: "Top Spender",
+    fileName: "murphy-top-spender.png"
   }
 };
 
