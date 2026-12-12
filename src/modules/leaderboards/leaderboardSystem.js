@@ -463,7 +463,7 @@ async function upsertBoardMessage(guild, client, boardKey, payload) {
   let boardMessage = messageId ? await channel.messages.fetch(messageId).catch(() => null) : null;
 
   if (boardMessage) {
-    await boardMessage.edit(payload).catch(() => null);
+    await boardMessage.edit({ ...payload, attachments: [] }).catch(() => null);
   } else {
     boardMessage = await channel.send(payload).catch(() => null);
   }

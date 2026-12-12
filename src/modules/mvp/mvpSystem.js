@@ -623,7 +623,7 @@ async function refreshMvpBoardForGuild(guild, client) {
   if (state.boardMessageId) {
     const existingMessage = await channel.messages.fetch(state.boardMessageId).catch(() => null);
     if (existingMessage) {
-      await existingMessage.edit(payload).catch(() => null);
+      await existingMessage.edit({ ...payload, attachments: [] }).catch(() => null);
       return true;
     }
   }
@@ -920,6 +920,18 @@ function startMvpScheduler(client) {
 
   if (typeof client.mvpVoiceScheduler.unref === "function") {
     client.mvpVoiceScheduler.unref();
+  }
+
+  // Refresh board shortly after startup so deploys take effect right away
+  const initTimer = setTimeout(() => {
+    for (const guild of client.guilds.cache.values()) {
+      refreshMvpBoardForGuild(guild, client).catch((error) => {
+        console.error(`[MVP] Initial board refresh failed for ${guild.id}:`, error);
+      });
+    }
+  }, 8000);
+  if (typeof initTimer.unref === "function") {
+    initTimer.unref();
   }
 
   // Board auto-refresh every 60 minutes
