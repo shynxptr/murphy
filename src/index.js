@@ -4,6 +4,7 @@ const { loadSlashCommands } = require("./loaders/slashCommandLoader");
 const { loadEvents } = require("./loaders/eventLoader");
 const { validateConfig } = require("./config");
 const { startEmbedBuilderServer } = require("./web/embedBuilderServer");
+const { startDonationWebhookServer } = require("./modules/donations/donationWebhookServer");
 const { acquireSingleInstanceLock } = require("./utils/singleInstanceLock");
 
 validateConfig();
@@ -15,6 +16,7 @@ loadCommands(client);
 loadSlashCommands(client);
 loadEvents(client);
 startEmbedBuilderServer(client);
+startDonationWebhookServer(client);
 
 process.on("unhandledRejection", (error) => {
   if (error?.code === 10062) {

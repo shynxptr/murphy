@@ -1,6 +1,10 @@
+const crypto = require("node:crypto");
 const {
   ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
   EmbedBuilder,
+  MessageFlags,
   ModalBuilder,
   PermissionFlagsBits,
   TextInputBuilder,
@@ -9,20 +13,13 @@ const {
 const { getGuildSettings, updateGuildSettings } = require("../../services/guildConfigService");
 const {
   addDonatorValue,
+  getDonatorBoardUrl,
+  getDonatorRankInfo,
   refreshDonatorBoardForGuild
 } = require("../leaderboards/leaderboardSystem");
+const { createDonationCard, formatRupiah } = require("./donationCard");
 
 const DONATION_MODAL_PREFIX = "donation:modal:";
-const DONATION_PENDING_IMAGE_MS = 2 * 60_000;
-const DONATION_FEED_ROLE_ID = "1482710348380373123";
-const DONATION_HEADER_EMOJI = "<a:emoji_5:1482701058533752943>";
-const DONATION_FOOTER_EMOJI = "<a:emoji_12:1482702863644754021>";
-const DONATION_RECEIVED_LABEL = "\u{1F4E5} Donation Received";
-const DONATION_DONOR_LABEL = "\u{1F464}";
-const DONATION_AMOUNT_LABEL = "\u{1F4B0}";
-const DONATION_DATE_LABEL = "\u{1F4C5}";
-const DONATION_NOTE_LABEL = "\u{270F}\u{FE0F}";
-const DONATION_THANKS_LINE = `Terima kasih atas support-nya \u{1F90D}`;
 const DONATION_NAME_INPUT_ID = "donation_donor_name";
 const DONATION_AMOUNT_INPUT_ID = "donation_amount";
 const DONATION_DATE_INPUT_ID = "donation_date";
@@ -30,10 +27,43 @@ const DONATION_NOTE_INPUT_ID = "donation_note";
 
 const DEFAULT_DONATION_SETTINGS = {
   channelId: "",
-  accentColor: "#f59e0b"
+  pingRoleId: "",
+  supportUrl: "",
+  webhookSecret: "",
+  accentColor: "#38bdf8"
 };
 
-const pendingDonationImages = new Map();
+const RECENT_TX_TTL_MS = 24 * 60 * 60 * 1000;
+const recentDonationTxIds = new Map();
+
+function pruneRecentTxIds() {
+  const now = Date.now();
+  for (const [key, ts] of recentDonationTxIds.entries()) {
+    if (now - ts > RECENT_TX_TTL_MS) {
+      recentDonationTxIds.delete(key);
+    }
+  }
+}
+
+function markAndCheckDuplicateTx(guildId, txId) {
+  const cleanId = String(txId || "").trim();
+  if (!cleanId) return false;
+  pruneRecentTxIds();
+  const key = `${guildId}:${cleanId}`;
+  if (recentDonationTxIds.has(key)) {
+    return true;
+  }
+  recentDonationTxIds.set(key, Date.now());
+  if (recentDonationTxIds.size > 500) {
+    const oldest = recentDonationTxIds.keys().next().value;
+    recentDonationTxIds.delete(oldest);
+  }
+  return false;
+}
+
+function generateWebhookSecret() {
+  return crypto.randomBytes(16).toString("hex");
+}
 
 function getDonationSettings(guildId) {
   const settings = getGuildSettings(guildId, {
@@ -63,18 +93,39 @@ function updateDonationSettings(guildId, updater) {
   });
 }
 
+function ensureDonationWebhookSecret(guildId, forceRotate = false) {
+  const current = getDonationSettings(guildId);
+  if (!forceRotate && current.webhookSecret) {
+    return current.webhookSecret;
+  }
+  const nextSecret = generateWebhookSecret();
+  updateDonationSettings(guildId, (settings) => ({
+    ...settings,
+    webhookSecret: nextSecret
+  }));
+  return nextSecret;
+}
+
 function hasDonationAdminPermission(member) {
   return member.permissions.has(PermissionFlagsBits.ManageGuild)
     || member.permissions.has(PermissionFlagsBits.ManageMessages);
 }
 
-function formatCurrency(value) {
-  return `Rp ${new Intl.NumberFormat("id-ID").format(value)}`;
-}
-
 function parseAmount(raw) {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return Math.round(raw);
+  }
   const normalized = String(raw || "").replace(/[^\d]/g, "");
   return Number.parseInt(normalized, 10);
+}
+
+function isValidHttpUrl(raw) {
+  try {
+    const parsed = new URL(String(raw || "").trim());
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
 }
 
 function getGuildIconUrl(guild) {
@@ -94,42 +145,61 @@ function buildErrorEmbed(description) {
     .setColor("#ef4444")
     .setTitle("Donation Error")
     .setDescription(description)
+    .setFooter({ text: "Murphy. | path of our own." })
     .setTimestamp();
 }
 
 function buildSuccessEmbed(title, description) {
   return new EmbedBuilder()
-    .setColor("#111214")
+    .setColor("#38bdf8")
     .setTitle(title)
     .setDescription(description)
+    .setFooter({ text: "Murphy. | path of our own." })
     .setTimestamp();
 }
 
-function buildDonationStatusEmbed(guild) {
+function buildDonationStatusEmbed(guild, client) {
   const settings = getDonationSettings(guild.id);
+  const boardUrl = getDonatorBoardUrl(guild, client);
+  const webhookCfg = client?.config?.donationWebhook || {};
+  const webhookEnabled = webhookCfg.enabled !== false;
 
   return new EmbedBuilder()
-    .setColor(settings.accentColor)
-    .setTitle("Donation Settings")
+    .setColor("#38bdf8")
+    .setTitle("Pengaturan Murphy Donation System")
     .addFields(
       {
-        name: "Channel Donasi",
-        value: settings.channelId ? `<#${settings.channelId}>` : "Belum diatur",
+        name: "Channel Announce Donasi",
+        value: settings.channelId ? `<#${settings.channelId}>` : "Belum diatur (`/donasi set-channel`)",
         inline: false
       },
       {
-        name: "Role Feed",
-        value: `<@&${DONATION_FEED_ROLE_ID}>`,
+        name: "Link Leaderboard Top Donatur",
+        value: boardUrl
+          ? `[Terhubung ke Top Donatur Board](${boardUrl})`
+          : "Belum diatur (set dulu via `fsetleaderboardchannel #channel`)",
         inline: false
       },
       {
-        name: "Akses Admin",
-        value: "Manage Server atau Manage Messages",
+        name: "Role Ping Announce",
+        value: settings.pingRoleId ? `<@&${settings.pingRoleId}>` : "Dimatikan (tidak ping role)",
+        inline: true
+      },
+      {
+        name: "Tombol Support URL",
+        value: settings.supportUrl ? `[Aktif](${settings.supportUrl})` : "Tidak dipasang",
+        inline: true
+      },
+      {
+        name: "Mode Hybrid Webhook",
+        value: webhookEnabled
+          ? `Aktif (Port \`${webhookCfg.port || 3219}\`) — lihat URL di \`/donasi webhook\``
+          : "Nonaktif di `.env`",
         inline: false
       }
     )
     .setFooter({
-      text: `${guild.name} - Murphy Donation System`,
+      text: "Murphy. | path of our own.",
       iconURL: getGuildIconUrl(guild) || undefined
     })
     .setTimestamp();
@@ -139,11 +209,11 @@ function buildDonationModal(member = null) {
   const displayName = member?.displayName || member?.user?.globalName || member?.user?.username || "";
   const modal = new ModalBuilder()
     .setCustomId(`${DONATION_MODAL_PREFIX}${member?.id || "manual"}`)
-    .setTitle("Catat Donasi");
+    .setTitle("Catat & Announce Donasi");
 
   const donorNameInput = new TextInputBuilder()
     .setCustomId(DONATION_NAME_INPUT_ID)
-    .setLabel("Nama Donatur (opsional)")
+    .setLabel("Nama Donatur (opsional jika tag member)")
     .setStyle(TextInputStyle.Short)
     .setRequired(false)
     .setMaxLength(100);
@@ -154,7 +224,7 @@ function buildDonationModal(member = null) {
 
   const amountInput = new TextInputBuilder()
     .setCustomId(DONATION_AMOUNT_INPUT_ID)
-    .setLabel("Nominal Donasi")
+    .setLabel("Nominal Donasi (Rp)")
     .setPlaceholder("Contoh: 50000 atau Rp 50.000")
     .setStyle(TextInputStyle.Short)
     .setRequired(true)
@@ -162,18 +232,19 @@ function buildDonationModal(member = null) {
 
   const dateInput = new TextInputBuilder()
     .setCustomId(DONATION_DATE_INPUT_ID)
-    .setLabel("Tanggal (opsional)")
-    .setPlaceholder("Contoh: 19/03/2026 atau kosongkan")
+    .setLabel("Tanggal (opsional, kosong = hari ini)")
+    .setPlaceholder("Contoh: 12/12/2026 atau kosongkan")
     .setStyle(TextInputStyle.Short)
     .setRequired(false)
     .setMaxLength(40);
 
   const noteInput = new TextInputBuilder()
     .setCustomId(DONATION_NOTE_INPUT_ID)
-    .setLabel("Keterangan (opsional)")
+    .setLabel("Pesan / Catatan Donatur (opsional)")
+    .setPlaceholder("Contoh: Semangat terus buat Murphy!")
     .setStyle(TextInputStyle.Paragraph)
     .setRequired(false)
-    .setMaxLength(800);
+    .setMaxLength(300);
 
   modal.addComponents(
     new ActionRowBuilder().addComponents(donorNameInput),
@@ -191,7 +262,6 @@ function parseDonationModalId(customId) {
   }
 
   const donorId = customId.slice(DONATION_MODAL_PREFIX.length);
-
   return {
     donorId: donorId && donorId !== "manual" ? donorId : ""
   };
@@ -199,7 +269,6 @@ function parseDonationModalId(customId) {
 
 function parseDonationDate(raw) {
   const value = String(raw || "").trim();
-
   if (!value) {
     return new Date();
   }
@@ -210,7 +279,6 @@ function parseDonationDate(raw) {
   if (dayFirstMatch) {
     const [, day, month, year] = dayFirstMatch;
     const parsed = new Date(Number(year), Number(month) - 1, Number(day), 12, 0, 0, 0);
-
     if (
       parsed.getFullYear() === Number(year)
       && parsed.getMonth() === (Number(month) - 1)
@@ -221,11 +289,9 @@ function parseDonationDate(raw) {
   }
 
   const isoMatch = normalized.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
-
   if (isoMatch) {
     const [, year, month, day] = isoMatch;
     const parsed = new Date(Number(year), Number(month) - 1, Number(day), 12, 0, 0, 0);
-
     if (
       parsed.getFullYear() === Number(year)
       && parsed.getMonth() === (Number(month) - 1)
@@ -240,15 +306,15 @@ function parseDonationDate(raw) {
 
 function formatDonationDate(date) {
   return new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
     day: "numeric",
-    month: "long",
+    month: "short",
     year: "numeric"
-  }).format(date);
+  }).format(date instanceof Date && !Number.isNaN(date.getTime()) ? date : new Date());
 }
 
 async function resolveDonationChannel(guild) {
   const settings = getDonationSettings(guild.id);
-
   if (!settings.channelId) {
     return null;
   }
@@ -259,151 +325,248 @@ async function resolveDonationChannel(guild) {
   return isSupportedDonationChannel(channel) ? channel : null;
 }
 
-function buildDonationFeedEmbed(guild, data) {
-  const embed = new EmbedBuilder()
-    .setColor(getDonationSettings(guild.id).accentColor)
-    .setDescription([
-      `${DONATION_HEADER_EMOJI} **DONATION FEED - MURPHY**`,
-      "",
-      data.roleMention,
-      DONATION_RECEIVED_LABEL,
-      `${DONATION_DONOR_LABEL} ${data.donorMention || data.donorLabel}`,
-      `${DONATION_AMOUNT_LABEL} ${formatCurrency(data.amount)}`,
-      `${DONATION_DATE_LABEL} ${data.dateLabel}`,
-      `${DONATION_NOTE_LABEL} ${data.note || "-"}`,
-      "",
-      DONATION_THANKS_LINE,
-      `Kontribusi kalian membantu Murphy terus berkembang ${DONATION_FOOTER_EMOJI}`
-    ].join("\n"))
-    .setFooter({
-      text: `${guild.name} - Donation Feed`,
-      iconURL: getGuildIconUrl(guild) || undefined
-    })
-    .setTimestamp();
+/**
+ * Mencocokkan donatur dari webhook (Saweria/Trakteer/BagiBagi/Sociabuzz)
+ * dengan member Discord server secara otomatis lewat ID, @username, atau nama.
+ */
+async function resolveWebhookDonorMember(guild, donorName = "", note = "", explicitUserId = "") {
+  if (!guild) return null;
 
-  if (data.imageUrl) {
-    embed.setImage(data.imageUrl);
+  const tryFetchId = async (rawId) => {
+    if (!rawId || !/^\d{17,20}$/.test(rawId)) return null;
+    const member = guild.members.cache.get(rawId)
+      || await guild.members.fetch(rawId).catch(() => null);
+    return member && !member.user.bot ? member : null;
+  };
+
+  // 1. Explicit Discord user ID
+  if (explicitUserId) {
+    const byExplicit = await tryFetchId(String(explicitUserId).replace(/[^\d]/g, ""));
+    if (byExplicit) return byExplicit;
   }
 
-  return embed;
+  const combinedText = `${donorName || ""} ${note || ""}`;
+
+  // 2. Mention <@123456...> atau raw Discord snowflake ID di nama/pesan
+  const idMatch = combinedText.match(/<@!?(\d{17,20})>|\b(\d{17,20})\b/);
+  if (idMatch) {
+    const byId = await tryFetchId(idMatch[1] || idMatch[2]);
+    if (byId) return byId;
+  }
+
+  // Ensure cache has members for username matching
+  if (guild.members.cache.size < Math.min(guild.memberCount || 0, 50)) {
+    await guild.members.fetch().catch(() => null);
+  }
+
+  const members = [...guild.members.cache.values()].filter((m) => !m.user.bot);
+  const findByNameToken = (rawToken) => {
+    const token = String(rawToken || "").trim().replace(/^@/, "").toLowerCase();
+    if (!token || token.length < 2) return null;
+    return members.find((m) => (
+      m.user.username.toLowerCase() === token
+      || (m.user.globalName && m.user.globalName.toLowerCase() === token)
+      || (m.displayName && m.displayName.toLowerCase() === token)
+    )) || null;
+  };
+
+  // 3. Pola "@username" di dalam pesan atau nama
+  const handleMatches = [...combinedText.matchAll(/@([a-zA-Z0-9._]{2,32})/g)];
+  for (const match of handleMatches) {
+    const found = findByNameToken(match[1]);
+    if (found) return found;
+  }
+
+  // 4. Nama donatur persis sama dengan username / displayName member
+  const cleanName = String(donorName || "").trim();
+  if (cleanName && !/^(anonim|anonymous|someone|seseorang|guest)$/i.test(cleanName)) {
+    const found = findByNameToken(cleanName);
+    if (found) return found;
+  }
+
+  return null;
 }
 
-function extractImageAttachment(message) {
-  return message.attachments.find((attachment) => {
-    if (attachment.contentType?.startsWith("image/")) {
-      return true;
-    }
+function buildDonationActionRow(boardUrl, supportUrl) {
+  const buttons = [];
 
-    return /\.(png|jpe?g|gif|webp)$/i.test(attachment.name || attachment.url || "");
-  }) || null;
+  if (boardUrl && isValidHttpUrl(boardUrl)) {
+    buttons.push(
+      new ButtonBuilder()
+        .setStyle(ButtonStyle.Link)
+        .setLabel("Lihat Top Donatur")
+        .setEmoji("🏆")
+        .setURL(boardUrl)
+    );
+  }
+
+  if (supportUrl && isValidHttpUrl(supportUrl)) {
+    buttons.push(
+      new ButtonBuilder()
+        .setStyle(ButtonStyle.Link)
+        .setLabel("Ikut Support")
+        .setEmoji("💙")
+        .setURL(supportUrl)
+    );
+  }
+
+  if (!buttons.length) {
+    return [];
+  }
+
+  return [new ActionRowBuilder().addComponents(...buttons)];
 }
 
-async function waitForDonationImage(channel, userId) {
-  if (!channel?.awaitMessages) {
+/**
+ * Core Hybrid Publisher: dipakai oleh Manual Slash/Modal DAN Webhook Otomatis!
+ */
+async function publishDonationAnnouncement(guild, client, {
+  donorMember = null,
+  donorName = "",
+  amount = 0,
+  note = "",
+  source = "manual",
+  date = new Date(),
+  txId = "",
+  isTest = false
+}) {
+  const targetChannel = await resolveDonationChannel(guild);
+  if (!targetChannel) {
     return {
-      status: "unsupported",
-      imageUrl: "",
-      sourceMessage: null
+      ok: false,
+      reason: "Channel donasi belum diatur atau tidak valid. Jalankan `/donasi set-channel` dulu."
     };
   }
 
-  try {
-    const collected = await channel.awaitMessages({
-      filter: (message) => {
-        if (message.author?.bot || message.author?.id !== userId) {
-          return false;
-        }
-
-        if (extractImageAttachment(message)) {
-          return true;
-        }
-
-        return message.content.trim().toLowerCase() === "skip";
-      },
-      max: 1,
-      time: DONATION_PENDING_IMAGE_MS,
-      errors: ["time"]
-    });
-    const collectedMessage = collected.first();
-
-    if (!collectedMessage) {
-      return {
-        status: "timeout",
-        imageUrl: "",
-        sourceMessage: null
-      };
-    }
-
-    const imageAttachment = extractImageAttachment(collectedMessage);
-
-    if (!imageAttachment) {
-      return {
-        status: "skipped",
-        imageUrl: "",
-        sourceMessage: collectedMessage
-      };
-    }
-
+  if (!Number.isInteger(amount) || amount <= 0) {
     return {
-      status: "image",
-      imageUrl: imageAttachment.proxyURL || imageAttachment.url,
-      sourceMessage: collectedMessage
-    };
-  } catch (error) {
-    return {
-      status: "timeout",
-      imageUrl: "",
-      sourceMessage: null
+      ok: false,
+      reason: "Nominal donasi harus berupa angka lebih besar dari 0."
     };
   }
-}
 
-async function collectDonationImageDecision(channel, userId) {
-  const firstAttempt = await waitForDonationImage(channel, userId);
-
-  if (firstAttempt.status !== "timeout") {
-    return firstAttempt;
+  if (!isTest && txId && markAndCheckDuplicateTx(guild.id, txId)) {
+    return {
+      ok: true,
+      duplicate: true,
+      reason: "Transaksi donasi ini sudah diproses sebelumnya."
+    };
   }
 
-  const reminderMessage = await channel.send({
-    content: `<@${userId}> belum ada gambar yang masuk. Kalau masih mau pakai foto, kirim gambar sekarang. Kalau tidak, ketik \`skip\` dalam 2 menit ini ya.`,
+  const settings = getDonationSettings(guild.id);
+  const resolvedName = String(donorName || "").trim()
+    || donorMember?.displayName
+    || donorMember?.user?.globalName
+    || donorMember?.user?.username
+    || "Donatur Murphy";
+
+  const resolvedHandle = donorMember ? `@${donorMember.user.username}` : "";
+  const avatarUrl = donorMember
+    ? donorMember.user.displayAvatarURL({ extension: "png", forceStatic: true, size: 256 })
+    : "";
+
+  let rankBefore = null;
+  let rankInfo = {
+    amount: 0,
+    rank: null,
+    totalDonators: 0,
+    gapToFirst: 0,
+    isLeader: false
+  };
+  let refreshedBoard = false;
+
+  if (donorMember && !isTest) {
+    rankBefore = getDonatorRankInfo(guild.id, donorMember.id);
+    addDonatorValue(guild.id, donorMember.id, amount);
+    rankInfo = getDonatorRankInfo(guild.id, donorMember.id);
+    refreshedBoard = await refreshDonatorBoardForGuild(guild, client).catch(() => false);
+  } else if (donorMember && isTest) {
+    const existing = getDonatorRankInfo(guild.id, donorMember.id);
+    rankInfo = {
+      ...existing,
+      amount: (existing.amount || 0) + amount,
+      rank: existing.rank || 1,
+      isLeader: existing.rank === 1 || !existing.rank
+    };
+  }
+
+  const isNewLeader = Boolean(
+    donorMember
+    && rankInfo.rank === 1
+    && (!rankBefore || rankBefore.rank !== 1)
+  );
+
+  const boardUrl = getDonatorBoardUrl(guild, client);
+  const cardAttachment = await createDonationCard({
+    donorName: resolvedName,
+    donorHandle: resolvedHandle,
+    avatarUrl,
+    amount,
+    totalAmount: rankInfo.amount || amount,
+    rank: rankInfo.rank,
+    isNewLeader,
+    gapToFirst: rankInfo.gapToFirst || 0,
+    isLinkedMember: Boolean(donorMember),
+    note,
+    dateLabel: formatDonationDate(date),
+    source: isTest ? "test" : source
+  });
+
+  const pingParts = [];
+  if (settings.pingRoleId && !isTest) {
+    pingParts.push(`<@&${settings.pingRoleId}>`);
+  }
+
+  const donorDisplay = donorMember ? `<@${donorMember.id}>` : `**${resolvedName.replace(/[@`*_~|<>]/g, "")}**`;
+  const headline = isNewLeader
+    ? `👑 **NEW #1 TOP DONATUR!** Terima kasih ${donorDisplay} atas donasi **${formatRupiah(amount)}** untuk Murphy!`
+    : `✨ Terima kasih ${donorDisplay} atas donasi **${formatRupiah(amount)}** untuk Murphy!`;
+
+  const subLine = donorMember && rankInfo.rank
+    ? `Total akumulasi: **${formatRupiah(rankInfo.amount)}** • Peringkat **#${rankInfo.rank}** di Top Donatur.`
+    : "";
+
+  const contentLines = [
+    [...pingParts, headline].join(" ").trim(),
+    subLine
+  ].filter(Boolean);
+
+  const components = buildDonationActionRow(boardUrl, settings.supportUrl);
+
+  const sentMessage = await targetChannel.send({
+    content: contentLines.join("\n"),
+    files: [cardAttachment],
+    components,
     allowedMentions: {
       parse: [],
-      users: [userId]
+      roles: settings.pingRoleId && !isTest ? [settings.pingRoleId] : [],
+      users: donorMember && !isTest ? [donorMember.id] : []
     }
-  }).catch(() => null);
+  }).catch((error) => {
+    console.error("[Donation] Failed to send donation announcement:", error);
+    return null;
+  });
 
-  const secondAttempt = await waitForDonationImage(channel, userId);
-
-  if (secondAttempt.status === "timeout") {
+  if (!sentMessage) {
     return {
-      status: "final-timeout",
-      imageUrl: "",
-      sourceMessage: null,
-      reminderMessage
+      ok: false,
+      reason: "Gagal mengirim announce donasi ke channel target. Cek permission bot di channel tersebut."
     };
   }
 
   return {
-    ...secondAttempt,
-    reminderMessage
+    ok: true,
+    duplicate: false,
+    sentMessage,
+    targetChannel,
+    donorMember,
+    donorName: resolvedName,
+    amount,
+    rankInfo,
+    isNewLeader,
+    refreshedBoard,
+    boardUrl
   };
-}
-
-async function cleanupDonationPrompt(result) {
-  if (result?.sourceMessage?.deletable) {
-    await result.sourceMessage.delete().catch(() => null);
-  }
-
-  if (result?.reminderMessage?.deletable) {
-    await result.reminderMessage.delete().catch(() => null);
-  }
-}
-
-async function cleanupDonationPromptAfterTimeout(result) {
-  if (result?.reminderMessage?.deletable) {
-    await result.reminderMessage.delete().catch(() => null);
-  }
 }
 
 async function setDonationChannel(interaction) {
@@ -411,8 +574,8 @@ async function setDonationChannel(interaction) {
 
   if (!isSupportedDonationChannel(channel)) {
     await interaction.reply({
-      embeds: [buildErrorEmbed("Channel donasi harus berupa text channel yang bisa dipakai bot kirim pesan.")],
-      ephemeral: true
+      embeds: [buildErrorEmbed("Channel donasi harus berupa text/announcement channel yang bisa dipakai bot kirim pesan.")],
+      flags: MessageFlags.Ephemeral
     });
     return;
   }
@@ -423,30 +586,214 @@ async function setDonationChannel(interaction) {
   }));
 
   await interaction.reply({
-    embeds: [buildSuccessEmbed("Donation Channel Updated", `Channel donasi berhasil diatur ke ${channel}.`)],
-    ephemeral: true
+    embeds: [buildSuccessEmbed("Channel Donasi Diperbarui", `Announce donasi sekarang akan dikirim ke ${channel}.`)],
+    flags: MessageFlags.Ephemeral
   });
 }
 
-async function showDonationSettings(interaction) {
+async function setDonationPingRole(interaction) {
+  const role = interaction.options.getRole("role");
+
+  updateDonationSettings(interaction.guildId, (current) => ({
+    ...current,
+    pingRoleId: role ? role.id : ""
+  }));
+
   await interaction.reply({
-    embeds: [buildDonationStatusEmbed(interaction.guild)],
-    ephemeral: true
+    embeds: [
+      buildSuccessEmbed(
+        "Role Ping Donasi Diperbarui",
+        role
+          ? `Tiap announce donasi sekarang akan mention ${role}.`
+          : "Ping role saat announce donasi dimatikan."
+      )
+    ],
+    flags: MessageFlags.Ephemeral
   });
 }
 
-async function openDonationModal(interaction) {
+async function setDonationSupportUrl(interaction) {
+  const rawUrl = interaction.options.getString("url")?.trim() || "";
+
+  if (rawUrl && !isValidHttpUrl(rawUrl)) {
+    await interaction.reply({
+      embeds: [buildErrorEmbed("URL tidak valid. Pastikan diawali `https://` (contoh: `https://saweria.co/murphy`).")],
+      flags: MessageFlags.Ephemeral
+    });
+    return;
+  }
+
+  updateDonationSettings(interaction.guildId, (current) => ({
+    ...current,
+    supportUrl: rawUrl
+  }));
+
+  await interaction.reply({
+    embeds: [
+      buildSuccessEmbed(
+        "Tombol Support Diperbarui",
+        rawUrl
+          ? `Tombol kedua **💙 Ikut Support** akan mengarah ke: ${rawUrl}`
+          : "Tombol kedua **Ikut Support** dihapus (hanya tampil tombol **Lihat Top Donatur**)."
+      )
+    ],
+    flags: MessageFlags.Ephemeral
+  });
+}
+
+async function showDonationSettings(interaction, client) {
+  await interaction.reply({
+    embeds: [buildDonationStatusEmbed(interaction.guild, client)],
+    flags: MessageFlags.Ephemeral
+  });
+}
+
+async function showDonationWebhookInfo(interaction, client, forceRotate = false) {
+  const secret = ensureDonationWebhookSecret(interaction.guildId, forceRotate);
+  const webhookCfg = client?.config?.donationWebhook || {};
+  const port = webhookCfg.port || 3219;
+  const baseUrl = String(webhookCfg.publicUrl || "").trim().replace(/\/+$/, "")
+    || `http://<IP-VPS-KAMU>:${port}`;
+
+  const universalUrl = `${baseUrl}/webhook/donation/${interaction.guildId}/${secret}`;
+  const saweriaUrl = `${baseUrl}/webhook/saweria/${interaction.guildId}/${secret}`;
+  const trakteerUrl = `${baseUrl}/webhook/trakteer/${interaction.guildId}/${secret}`;
+  const bagibagiUrl = `${baseUrl}/webhook/bagibagi/${interaction.guildId}/${secret}`;
+  const sociabuzzUrl = `${baseUrl}/webhook/sociabuzz/${interaction.guildId}/${secret}`;
+
+  const embed = new EmbedBuilder()
+    .setColor("#38bdf8")
+    .setTitle(forceRotate ? "Webhook Secret Baru Dibuat" : "Setup Webhook Donasi Otomatis")
+    .setDescription([
+      "Tempel URL sesuai platform donasi kamu (jangan bagikan URL ini ke publik!).",
+      "",
+      "**Saweria** *(Integration → Webhook)*:",
+      `\`${saweriaUrl}\``,
+      "**Trakteer** *(Manage → Integration → Webhook)*:",
+      `\`${trakteerUrl}\``,
+      "**BagiBagi / Sociabuzz**:",
+      `\`${bagibagiUrl}\``,
+      `\`${sociabuzzUrl}\``,
+      "**Universal JSON** *(custom / n8n / Zapier)*:",
+      `\`${universalUrl}\``,
+      "",
+      "**Cara agar otomatis masuk Leaderboard Top Donatur:**",
+      "Minta donatur tulis `@username` Discord-nya di kolom **Nama** atau **Pesan** donasi (contoh: `Buat VPS @sensen`). Bot otomatis mencocokkan member, menambah poin Top Donatur, refresh board, dan kirim kartu announce!"
+    ].join("\n"))
+    .setFooter({ text: `Port Webhook: ${port} • Jangan lupa buka TCP:${port} di firewall VPS` })
+    .setTimestamp();
+
+  await interaction.reply({
+    embeds: [embed],
+    flags: MessageFlags.Ephemeral
+  });
+}
+
+async function handleQuickDonationSlash(interaction, client) {
+  const rawNominal = interaction.options.getString("nominal")?.trim() || "";
   const memberOption = interaction.options.getMember("member")
     || (interaction.options.getUser("member")
       ? await interaction.guild.members.fetch(interaction.options.getUser("member", true).id).catch(() => null)
       : null);
 
-  await interaction.showModal(buildDonationModal(memberOption));
+  // Jika nominal tidak diisi langsung di slash command, buka Modal cepat!
+  if (!rawNominal) {
+    await interaction.showModal(buildDonationModal(memberOption));
+    return;
+  }
+
+  const amount = parseAmount(rawNominal);
+  if (!Number.isInteger(amount) || amount <= 0) {
+    await interaction.reply({
+      embeds: [buildErrorEmbed("Nominal donasi harus berupa angka valid yang lebih besar dari 0.")],
+      flags: MessageFlags.Ephemeral
+    });
+    return;
+  }
+
+  const donorNameInput = interaction.options.getString("nama")?.trim() || "";
+  const note = interaction.options.getString("catatan")?.trim() || "";
+  const source = interaction.options.getString("sumber") || "manual";
+
+  if (!memberOption && !donorNameInput) {
+    await interaction.reply({
+      embeds: [buildErrorEmbed("Pilih `member:@user` atau isi opsi `nama` donatur ya.")],
+      flags: MessageFlags.Ephemeral
+    });
+    return;
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  const result = await publishDonationAnnouncement(interaction.guild, client, {
+    donorMember: memberOption,
+    donorName: donorNameInput,
+    amount,
+    note,
+    source
+  });
+
+  if (!result.ok) {
+    await interaction.editReply({ embeds: [buildErrorEmbed(result.reason)] });
+    return;
+  }
+
+  const lines = [
+    `Kartu announce donasi berhasil dikirim ke ${result.targetChannel}!`,
+    `[Buka pesan announce](${result.sentMessage.url})`
+  ];
+
+  if (result.donorMember) {
+    lines.push(
+      `Total donasi <@${result.donorMember.id}> sekarang **${formatRupiah(result.rankInfo.amount)}** (Peringkat **#${result.rankInfo.rank}**).`
+    );
+    lines.push(
+      result.refreshedBoard
+        ? "Board **Top Donatur** sudah otomatis ter-refresh & terhubung di tombol announce."
+        : "Leaderboard channel belum diset (`fsetleaderboardchannel #channel`), jadi tombol leaderboard belum aktif."
+    );
+  } else {
+    lines.push("Top Donatur tidak ikut ditambah karena donatur tidak ditautkan ke member Discord.");
+  }
+
+  await interaction.editReply({
+    embeds: [buildSuccessEmbed("Donasi Berhasil Di-Announce", lines.join("\n"))]
+  });
+}
+
+async function handleTestDonationSlash(interaction, client) {
+  const memberOption = interaction.options.getMember("member")
+    || (interaction.options.getUser("member")
+      ? await interaction.guild.members.fetch(interaction.options.getUser("member", true).id).catch(() => null)
+      : interaction.member);
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  const result = await publishDonationAnnouncement(interaction.guild, client, {
+    donorMember: memberOption,
+    amount: 100000,
+    note: "Semangat terus buat Murphy! Ini adalah preview announce donasi.",
+    source: "test",
+    isTest: true
+  });
+
+  if (!result.ok) {
+    await interaction.editReply({ embeds: [buildErrorEmbed(result.reason)] });
+    return;
+  }
+
+  await interaction.editReply({
+    embeds: [
+      buildSuccessEmbed(
+        "Preview Announce Terkirim",
+        `Preview kartu donasi dikirim ke ${result.targetChannel} ([buka pesan](${result.sentMessage.url})).\n*Data leaderboard asli tidak berubah.*`
+      )
+    ]
+  });
 }
 
 async function handleDonationModalSubmit(interaction, client) {
   const meta = parseDonationModalId(interaction.customId);
-
   if (!meta) {
     return false;
   }
@@ -454,7 +801,7 @@ async function handleDonationModalSubmit(interaction, client) {
   if (!interaction.inGuild()) {
     await interaction.reply({
       embeds: [buildErrorEmbed("Pencatatan donasi hanya bisa dipakai di server.")],
-      ephemeral: true
+      flags: MessageFlags.Ephemeral
     }).catch(() => null);
     return true;
   }
@@ -462,30 +809,12 @@ async function handleDonationModalSubmit(interaction, client) {
   if (!hasDonationAdminPermission(interaction.member)) {
     await interaction.reply({
       embeds: [buildErrorEmbed("Kamu tidak punya izin untuk mencatat donasi.")],
-      ephemeral: true
+      flags: MessageFlags.Ephemeral
     }).catch(() => null);
     return true;
   }
 
-  await interaction.deferReply({ ephemeral: true }).catch(() => null);
-
-  const pendingKey = `${interaction.guildId}:${interaction.user.id}`;
-
-  if (pendingDonationImages.has(pendingKey)) {
-    await interaction.editReply({
-      embeds: [buildErrorEmbed("Masih ada pencatatan donasi yang sedang menunggu gambar dari kamu. Selesaikan dulu yang sebelumnya.")]
-    }).catch(() => null);
-    return true;
-  }
-
-  const targetChannel = await resolveDonationChannel(interaction.guild);
-
-  if (!targetChannel) {
-    await interaction.editReply({
-      embeds: [buildErrorEmbed("Channel donasi belum diatur atau tidak valid. Jalankan `/donasi set-channel` dulu.")]
-    }).catch(() => null);
-    return true;
-  }
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral }).catch(() => null);
 
   const amount = parseAmount(interaction.fields.getTextInputValue(DONATION_AMOUNT_INPUT_ID));
   const donorNameInput = interaction.fields.getTextInputValue(DONATION_NAME_INPUT_ID)?.trim() || "";
@@ -500,10 +829,9 @@ async function handleDonationModalSubmit(interaction, client) {
   }
 
   const donationDate = parseDonationDate(rawDate);
-
   if (!donationDate) {
     await interaction.editReply({
-      embeds: [buildErrorEmbed("Format tanggal tidak valid. Gunakan `dd/mm/yyyy`, `dd-mm-yyyy`, atau `yyyy-mm-dd`.")]
+      embeds: [buildErrorEmbed("Format tanggal tidak valid. Gunakan `dd/mm/yyyy`, `dd-mm-yyyy`, atau kosongkan untuk hari ini.")]
     }).catch(() => null);
     return true;
   }
@@ -512,120 +840,48 @@ async function handleDonationModalSubmit(interaction, client) {
     ? interaction.guild.members.cache.get(meta.donorId)
       || await interaction.guild.members.fetch(meta.donorId).catch(() => null)
     : null;
-  const donorLabel = donorNameInput
-    || donorMember?.displayName
-    || donorMember?.user?.globalName
-    || donorMember?.user?.username
-    || "";
 
-  if (!donorLabel) {
+  if (!donorMember && !donorNameInput) {
     await interaction.editReply({
-      embeds: [buildErrorEmbed("Isi nama donatur atau jalankan `/donasi kirim member:@user` supaya target donor jelas.")]
+      embeds: [buildErrorEmbed("Isi nama donatur atau jalankan `/donasi kirim member:@user` supaya target donatur jelas.")]
     }).catch(() => null);
     return true;
   }
 
-  pendingDonationImages.set(pendingKey, true);
+  const result = await publishDonationAnnouncement(interaction.guild, client, {
+    donorMember,
+    donorName: donorNameInput,
+    amount,
+    note,
+    source: "manual",
+    date: donationDate
+  });
 
-  let imageWaitResult = {
-    status: "unsupported",
-    imageUrl: "",
-    sourceMessage: null,
-    reminderMessage: null
-  };
-  let sentMessage = null;
-
-  try {
+  if (!result.ok) {
     await interaction.editReply({
-      embeds: [
-        buildSuccessEmbed(
-          "Waiting For Image",
-          [
-            "Kirim 1 gambar di channel ini dalam 2 menit untuk dipasang ke donation feed.",
-            "Kalau tidak mau pakai gambar, ketik `skip`.",
-            "Kalau 2 menit pertama lewat, bot akan mention kamu untuk konfirmasi lagi."
-          ].join("\n")
-        )
-      ]
-    }).catch(() => null);
-
-    imageWaitResult = await collectDonationImageDecision(interaction.channel, interaction.user.id);
-
-    sentMessage = await targetChannel.send({
-      embeds: [
-        buildDonationFeedEmbed(interaction.guild, {
-          roleMention: `<@&${DONATION_FEED_ROLE_ID}>`,
-          donorLabel,
-          donorMention: donorMember ? `<@${donorMember.id}>` : "",
-          amount,
-          dateLabel: formatDonationDate(donationDate),
-          note,
-          imageUrl: imageWaitResult.imageUrl
-        })
-      ],
-      allowedMentions: {
-        parse: [],
-        roles: [],
-        users: []
-      }
-    }).catch((error) => {
-      console.error("Failed to send donation log message:", error);
-      return null;
-    });
-  } finally {
-    pendingDonationImages.delete(pendingKey);
-  }
-
-  if (!sentMessage) {
-    await interaction.editReply({
-      embeds: [buildErrorEmbed("Gagal mengirim pencatatan donasi ke channel target.")]
+      embeds: [buildErrorEmbed(result.reason)]
     }).catch(() => null);
     return true;
-  }
-
-  if (["image", "skipped"].includes(imageWaitResult.status)) {
-    await cleanupDonationPrompt(imageWaitResult);
-  } else if (imageWaitResult.status === "final-timeout") {
-    await cleanupDonationPromptAfterTimeout(imageWaitResult);
-  }
-
-  let updatedDonator = null;
-  let refreshedBoard = false;
-
-  if (donorMember) {
-    updatedDonator = addDonatorValue(interaction.guildId, donorMember.id, amount);
-    refreshedBoard = await refreshDonatorBoardForGuild(interaction.guild, client).catch(() => false);
   }
 
   const responseLines = [
-    `Pencatatan donasi berhasil dikirim ke ${targetChannel}.`,
-    `[Buka pesan donasi](${sentMessage.url})`
+    `Kartu announce donasi berhasil dikirim ke ${result.targetChannel}!`,
+    `[Buka pesan announce](${result.sentMessage.url})`
   ];
 
-  if (imageWaitResult.status === "image") {
-    responseLines.push("Gambar berhasil dipasang ke donation feed.");
-  } else if (imageWaitResult.status === "skipped") {
-    responseLines.push("Donation feed dikirim tanpa gambar karena kamu memilih `skip`.");
-  } else if (imageWaitResult.status === "timeout") {
-    responseLines.push("Donation feed dikirim tanpa gambar setelah timeout awal.");
-  } else if (imageWaitResult.status === "final-timeout") {
-    responseLines.push("Donation feed dikirim tanpa gambar karena setelah pengingat kedua tetap belum ada gambar atau `skip`.");
-  } else if (imageWaitResult.status === "unsupported") {
-    responseLines.push("Channel ini tidak mendukung penantian gambar, jadi donation feed dikirim tanpa gambar.");
-  }
-
-  if (updatedDonator) {
-    responseLines.push(`Total donasi untuk <@${donorMember.id}> sekarang **${formatCurrency(updatedDonator.amount || 0)}**.`);
-
-    if (!refreshedBoard) {
-      responseLines.push("Panel top donatur belum ikut diperbarui. Pastikan channel leaderboard sudah diset kalau kamu ingin board auto-refresh.");
+  if (result.donorMember) {
+    responseLines.push(
+      `Total donasi <@${result.donorMember.id}> sekarang **${formatRupiah(result.rankInfo.amount)}** (Peringkat **#${result.rankInfo.rank}**).`
+    );
+    if (!result.refreshedBoard) {
+      responseLines.push("Panel Top Donatur belum ikut diperbarui karena channel leaderboard belum diset.");
     }
   } else {
-    responseLines.push("Top donatur tidak diupdate otomatis karena donor belum ditautkan ke member server.");
+    responseLines.push("Top Donatur tidak diupdate otomatis karena donatur belum ditautkan ke member server.");
   }
 
   await interaction.editReply({
-    embeds: [buildSuccessEmbed("Donation Logged", responseLines.join("\n"))]
+    embeds: [buildSuccessEmbed("Donasi Berhasil Di-Announce", responseLines.join("\n"))]
   }).catch(() => null);
 
   return true;
@@ -633,10 +889,18 @@ async function handleDonationModalSubmit(interaction, client) {
 
 module.exports = {
   DEFAULT_DONATION_SETTINGS,
+  ensureDonationWebhookSecret,
   getDonationSettings,
   handleDonationModalSubmit,
+  handleQuickDonationSlash,
+  handleTestDonationSlash,
   hasDonationAdminPermission,
-  openDonationModal,
+  parseAmount,
+  publishDonationAnnouncement,
+  resolveWebhookDonorMember,
   setDonationChannel,
-  showDonationSettings
+  setDonationPingRole,
+  setDonationSupportUrl,
+  showDonationSettings,
+  showDonationWebhookInfo
 };

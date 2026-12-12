@@ -734,6 +734,45 @@ async function handleVoiceStateTracking(oldState, newState) {
   return false;
 }
 
+function getDonatorBoardUrl(guild, client) {
+  if (!guild) {
+    return "";
+  }
+
+  const settings = getLeaderboardSettings(guild.id, client);
+  const channelId = settings.channelId;
+
+  if (!channelId) {
+    return "";
+  }
+
+  const messageId = settings.messageIds?.donator || "";
+  if (messageId) {
+    return `https://discord.com/channels/${guild.id}/${channelId}/${messageId}`;
+  }
+
+  return `https://discord.com/channels/${guild.id}/${channelId}`;
+}
+
+function getDonatorRankInfo(guildId, userId) {
+  const sorted = listDonators(guildId)
+    .filter((entry) => (entry.amount || 0) > 0)
+    .sort((left, right) => (right.amount || 0) - (left.amount || 0));
+
+  const index = sorted.findIndex((entry) => entry.userId === userId);
+  const entry = index >= 0 ? sorted[index] : null;
+  const topAmount = sorted[0]?.amount || 0;
+  const amount = entry?.amount || 0;
+
+  return {
+    amount,
+    rank: index >= 0 ? index + 1 : null,
+    totalDonators: sorted.length,
+    gapToFirst: index > 0 ? Math.max(0, topAmount - amount) : 0,
+    isLeader: index === 0 && amount > 0
+  };
+}
+
 function setDonatorValue(guildId, userId, amount) {
   return setDonatorAmount(guildId, userId, amount);
 }
@@ -750,6 +789,8 @@ module.exports = {
   addDonatorValue,
   DEFAULT_LEADERBOARD_SETTINGS,
   bootstrapVoiceSessions,
+  getDonatorBoardUrl,
+  getDonatorRankInfo,
   getLeaderboardSettings,
   handleBlockedGeneralChannelCommand,
   handleVoiceStateTracking,

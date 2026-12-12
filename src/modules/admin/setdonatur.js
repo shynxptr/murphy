@@ -1,5 +1,6 @@
 const { PermissionFlagsBits } = require("discord.js");
 const {
+  refreshDonatorBoardForGuild,
   replyWithTemporaryMessage,
   setDonatorValue
 } = require("../leaderboards/leaderboardSystem");
@@ -39,10 +40,13 @@ module.exports = {
     }
 
     setDonatorValue(message.guild.id, userId, amount);
+    const refreshed = await refreshDonatorBoardForGuild(message.guild, client).catch(() => false);
 
     await replyWithTemporaryMessage(
       message,
-      `Nominal donatur untuk <@${userId}> diset ke **Rp ${new Intl.NumberFormat("id-ID").format(amount)}**. Jalankan \`skrefreshdonaturboard\` untuk update panel.`,
+      refreshed
+        ? `Nominal donatur untuk <@${userId}> diset ke **Rp ${new Intl.NumberFormat("id-ID").format(amount)}** dan Top Donatur board sudah otomatis di-refresh.`
+        : `Nominal donatur untuk <@${userId}> diset ke **Rp ${new Intl.NumberFormat("id-ID").format(amount)}**. Jalankan \`frefreshdonaturboard\` untuk update panel.`,
       client
     );
   }

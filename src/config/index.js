@@ -72,6 +72,12 @@ const config = {
     password: embedBuilderPassword,
     sessionTtlHours: Number.parseInt(process.env.EMBED_BUILDER_SESSION_TTL_HOURS || "12", 10)
   },
+  donationWebhook: {
+    enabled: process.env.DONATION_WEBHOOK_ENABLED !== "false",
+    host: process.env.DONATION_WEBHOOK_HOST || "0.0.0.0",
+    port: Number.parseInt(process.env.DONATION_WEBHOOK_PORT || "3219", 10),
+    publicUrl: process.env.DONATION_WEBHOOK_PUBLIC_URL || ""
+  },
   nameRequests: {
     panelChannelId: process.env.NAME_REQUEST_PANEL_CHANNEL_ID || "",
     reviewChannelId: process.env.NAME_REQUEST_REVIEW_CHANNEL_ID || "",
