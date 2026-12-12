@@ -196,13 +196,13 @@ async function createMurphyWrappedCard({
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // 2. Header
+  // 2. Header (bersih tanpa badge/tempelan pengganggu)
   drawSparkle(ctx, 50, 56, 8, 0.85);
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   ctx.fillStyle = "rgba(240, 249, 255, 0.94)";
   ctx.font = `600 15px ${FONT_SEMIBOLD}`;
-  ctx.fillText("Murphy. | path of our own.   •   Year-End Server Checkpoint", 68, 56);
+  ctx.fillText("Murphy. | path of our own.   •   Server Checkpoint", 68, 56);
 
   ctx.save();
   ctx.shadowColor = "rgba(8, 28, 66, 0.40)";
@@ -210,27 +210,8 @@ async function createMurphyWrappedCard({
   ctx.shadowOffsetY = 3;
   ctx.fillStyle = "#ffffff";
   ctx.font = `bold 38px ${FONT_BOLD}`;
-  ctx.fillText("MURPHY WRAPPED — DESEMBER", 46, 96);
+  ctx.fillText("MURPHY WRAPPED", 46, 96);
   ctx.restore();
-
-  const sPillW = 300;
-  const sPillH = 54;
-  const sPillX = W - 46 - sPillW;
-  const sPillY = 48;
-  drawRoundedRect(ctx, sPillX, sPillY, sPillW, sPillH, 16);
-  ctx.fillStyle = "rgba(14, 34, 74, 0.72)";
-  ctx.fill();
-  ctx.strokeStyle = "rgba(251, 191, 36, 0.75)";
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-
-  ctx.textAlign = "center";
-  ctx.fillStyle = "#fde047";
-  ctx.font = `bold 16.5px ${FONT_BOLD}`;
-  ctx.fillText("DESEMBER 2026", sPillX + sPillW / 2, sPillY + 19);
-  ctx.fillStyle = "rgba(240, 249, 255, 0.92)";
-  ctx.font = `600 13px ${FONT_SEMIBOLD}`;
-  ctx.fillText("Year-End Server Checkpoint", sPillX + sPillW / 2, sPillY + 39);
 
   // 3. LEFT COLUMN: Personal Portrait Spotlight (x=46, w=400, y=132, h=544)
   const leftX = 46;
@@ -263,7 +244,7 @@ async function createMurphyWrappedCard({
 
   ctx.fillStyle = "#fde047";
   ctx.font = `600 12.5px ${FONT_SEMIBOLD}`;
-  ctx.fillText(isStaff ? "STATUS SERVER" : "MVP • DESEMBER 2026", lCx, mvpBoxY + 24);
+  ctx.fillText(isStaff ? "STATUS SERVER" : "MURPHY VALUABLE PERSON", lCx, mvpBoxY + 24);
 
   ctx.fillStyle = "#ffffff";
   ctx.font = `bold 28px ${FONT_BOLD}`;
@@ -276,7 +257,7 @@ async function createMurphyWrappedCard({
   ctx.fillStyle = "rgba(254, 240, 138, 0.90)";
   ctx.font = `600 13.5px ${FONT_SEMIBOLD}`;
   ctx.fillText(
-    isStaff ? "Dikecualikan dari klasemen MVP" : (mvpRank ? `Peringkat #${mvpRank} bulan Desember` : "Belum masuk klasemen MVP"),
+    isStaff ? "Dikecualikan dari klasemen MVP" : (mvpRank ? `Peringkat #${mvpRank} MVP` : "Belum masuk klasemen MVP"),
     lCx,
     mvpBoxY + 84
   );
@@ -313,8 +294,8 @@ async function createMurphyWrappedCard({
   ctx.fillText("AKTIVITAS KAMU", rightX + 24, topY + 34);
 
   const actMetrics = [
-    { label: "Chat Desember 2026", val: `${seasonChatMessages.toLocaleString("id-ID")} pesan`, sub: `All-time: ${allTimeChat.toLocaleString("id-ID")} pesan` },
-    { label: "Voice Desember 2026", val: seasonVoiceHours, sub: `All-time: ${allTimeVoice}` }
+    { label: "Total Chat (30 Hari)", val: `${seasonChatMessages.toLocaleString("id-ID")} pesan`, sub: `All-time: ${allTimeChat.toLocaleString("id-ID")} pesan` },
+    { label: "Total Voice (30 Hari)", val: seasonVoiceHours, sub: `All-time: ${allTimeVoice}` }
   ];
   actMetrics.forEach((m, idx) => {
     const my = topY + 62 + idx * 96;

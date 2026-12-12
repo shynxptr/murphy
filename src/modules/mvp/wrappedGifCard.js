@@ -236,7 +236,7 @@ async function createMurphyCheckpointGif({
 
   function pushFrame(delayMs) {
     const imgData = ctx.getImageData(0, 0, OUT_W, OUT_H);
-    const palette = quantize(imgData.data, 64, { format: "rgb565" });
+    const palette = quantize(imgData.data, 256, { format: "rgb565" });
     const index = applyPalette(imgData.data, palette, "rgb565");
     gif.writeFrame(index, OUT_W, OUT_H, { palette, delay: delayMs });
   }
@@ -245,16 +245,16 @@ async function createMurphyCheckpointGif({
   const totalFrames = 26;
   const nextT = () => (frameNum++) / totalFrames;
 
-  // SCENE 1: INTRO REVEAL (6 frames)
+  // SCENE 1: INTRO REVEAL (6 frames — start visible right on frame 0!)
   for (let i = 0; i < 6; i++) {
-    const p = i / 5;
+    const p = 0.25 + (i / 5) * 0.75;
     beginFrame(nextT());
 
-    const p1 = easeOutCubic(p * 2.0);
+    const p1 = easeOutCubic(p * 1.8);
     ctx.save();
     ctx.globalAlpha = p1;
     const pillW = 240;
-    const pillY = 44 - (1 - p1) * 14;
+    const pillY = 48 - (1 - p1) * 10;
     drawRoundedRect(ctx, (VW - pillW) / 2, pillY, pillW, 30, 15);
     ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
     ctx.fill();
@@ -268,47 +268,29 @@ async function createMurphyCheckpointGif({
     ctx.fillText("Murphy. | path of our own.", VW / 2, pillY + 15);
     ctx.restore();
 
-    const p2 = easeOutCubic((p - 0.08) * 2.0);
+    const p2 = easeOutCubic(p * 1.5);
     ctx.save();
     ctx.globalAlpha = p2;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = "#ffffff";
-    ctx.font = `bold 38px ${FONT_BOLD}`;
-    ctx.fillText("DECEMBER CHECKPOINT", VW / 2, 114 + (1 - p2) * 12);
+    ctx.font = `bold 40px ${FONT_BOLD}`;
+    ctx.fillText("MURPHY WRAPPED", VW / 2, 122 + (1 - p2) * 10);
     ctx.restore();
 
-    const p3 = easeOutCubic((p - 0.18) * 2.2);
-    ctx.save();
-    ctx.globalAlpha = p3;
-    const yW = 258;
-    drawRoundedRect(ctx, (VW - yW) / 2, 144, yW, 28, 14);
-    ctx.fillStyle = "rgba(14, 34, 74, 0.76)";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#fde047";
-    ctx.font = `bold 12.5px ${FONT_BOLD}`;
-    ctx.fillText(`${periodBadge}  •  YEAR-END WRAPPED`, VW / 2, 158);
-    ctx.restore();
+    const p4 = easeOutBack(p);
+    drawCircularAvatar(ctx, VW / 2, 246, Math.max(8, 56 * p4), targetAv, target.displayName, ["#38bdf8", "#6366f1"], "#fbbf24", 4);
 
-    const p4 = easeOutBack((p - 0.22) * 1.9);
-    if (p > 0.22) {
-      drawCircularAvatar(ctx, VW / 2, 260, Math.max(2, 54 * p4), targetAv, target.displayName, ["#38bdf8", "#6366f1"], "#fbbf24", 4);
-    }
-
-    const p5 = easeOutCubic((p - 0.42) * 2.2);
+    const p5 = easeOutCubic((p - 0.15) * 1.6);
     ctx.save();
     ctx.globalAlpha = p5;
     ctx.textAlign = "center";
     ctx.fillStyle = "#ffffff";
     ctx.font = `bold 25px ${FONT_BOLD}`;
-    ctx.fillText(fitText(ctx, target.displayName, 440), VW / 2, 344);
+    ctx.fillText(fitText(ctx, target.displayName, 440), VW / 2, 336);
     ctx.fillStyle = "rgba(224, 242, 254, 0.88)";
     ctx.font = `400 14.5px ${FONT_REGULAR}`;
-    ctx.fillText(`@${target.username}  •  Rekap perjalananmu di Desember 2026`, VW / 2, 372);
+    ctx.fillText(`@${target.username}  •  Server Checkpoint`, VW / 2, 366);
     ctx.restore();
 
     pushFrame(i === 5 ? 900 : 120);
@@ -324,7 +306,7 @@ async function createMurphyCheckpointGif({
     ctx.textBaseline = "middle";
     ctx.fillStyle = "rgba(224, 242, 254, 0.90)";
     ctx.font = `600 13px ${FONT_SEMIBOLD}`;
-    ctx.fillText(`CHECKPOINT 01 / 03  •  ${periodBadge}`, VW / 2, 48);
+    ctx.fillText("CHECKPOINT 01 / 03  •  SERVER ACTIVITY", VW / 2, 48);
 
     ctx.fillStyle = "#ffffff";
     ctx.font = `bold 30px ${FONT_BOLD}`;
@@ -339,7 +321,7 @@ async function createMurphyCheckpointGif({
     ctx.textAlign = "left";
     ctx.fillStyle = "#bae6fd";
     ctx.font = `bold 13px ${FONT_BOLD}`;
-    ctx.fillText("TOTAL CHAT DESEMBER", 68 - slideL, cY + 34);
+    ctx.fillText("TOTAL CHAT (30 HARI)", 68 - slideL, cY + 34);
 
     const curChat = Math.round(chatCount * e);
     ctx.fillStyle = "#ffffff";
@@ -367,7 +349,7 @@ async function createMurphyCheckpointGif({
     ctx.textAlign = "left";
     ctx.fillStyle = "#e9d5ff";
     ctx.font = `bold 13px ${FONT_BOLD}`;
-    ctx.fillText("TOTAL VOICE DESEMBER", rX + 24, cY + 34);
+    ctx.fillText("TOTAL VOICE (30 HARI)", rX + 24, cY + 34);
 
     const curVoice = (voiceHoursNum * e).toFixed(1);
     ctx.fillStyle = "#ffffff";
@@ -392,7 +374,7 @@ async function createMurphyCheckpointGif({
     ctx.textAlign = "center";
     ctx.fillStyle = "rgba(240, 249, 255, 0.82)";
     ctx.font = `600 12.5px ${FONT_SEMIBOLD}`;
-    ctx.fillText("Murphy. | path of our own.  •  December Checkpoint", VW / 2, VH - 36);
+    ctx.fillText("Murphy. | path of our own.  •  Server Checkpoint", VW / 2, VH - 36);
 
     pushFrame(i === 6 ? 1050 : 120);
   }
@@ -475,7 +457,7 @@ async function createMurphyCheckpointGif({
     ctx.textAlign = "center";
     ctx.fillStyle = "rgba(240, 249, 255, 0.82)";
     ctx.font = `600 12.5px ${FONT_SEMIBOLD}`;
-    ctx.fillText("Murphy. | path of our own.  •  December Checkpoint", VW / 2, VH - 30);
+    ctx.fillText("Murphy. | path of our own.  •  Server Checkpoint", VW / 2, VH - 30);
 
     pushFrame(i === 5 ? 1100 : 120);
   }
@@ -490,22 +472,11 @@ async function createMurphyCheckpointGif({
     ctx.textBaseline = "middle";
     ctx.fillStyle = "rgba(240, 249, 255, 0.92)";
     ctx.font = `600 12.5px ${FONT_SEMIBOLD}`;
-    ctx.fillText("Murphy. | path of our own.  •  Year-End Server Checkpoint", 36, 42);
+    ctx.fillText("Murphy. | path of our own.  •  Server Checkpoint", 36, 42);
 
     ctx.fillStyle = "#ffffff";
-    ctx.font = `bold 25px ${FONT_BOLD}`;
-    ctx.fillText(`MURPHY WRAPPED — ${periodBadge}`, 36, 70);
-
-    drawRoundedRect(ctx, VW - 186, 36, 150, 36, 12);
-    ctx.fillStyle = "rgba(14, 34, 74, 0.82)";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#fde047";
-    ctx.font = `bold 14px ${FONT_BOLD}`;
-    ctx.fillText(periodBadge, VW - 111, 55);
+    ctx.font = `bold 26px ${FONT_BOLD}`;
+    ctx.fillText("MURPHY WRAPPED", 36, 70);
 
     ctx.save();
     ctx.globalAlpha = e;
@@ -539,7 +510,7 @@ async function createMurphyCheckpointGif({
     ctx.fillText(isStaff ? "STAFF MURPHY" : `${mvpPoints.toLocaleString("id-ID")} PTS`, lX + lW / 2, lY + 236);
     ctx.fillStyle = "rgba(254, 240, 138, 0.88)";
     ctx.font = `400 11.5px ${FONT_REGULAR}`;
-    ctx.fillText(periodBadge, lX + lW / 2, lY + 258);
+    ctx.fillText("Murphy Checkpoint", lX + lW / 2, lY + 258);
 
     const rX = lX + lW + 16;
     const rW = VW - 36 - rX;
@@ -590,7 +561,7 @@ async function createMurphyCheckpointGif({
     ctx.textAlign = "left";
     ctx.fillStyle = "rgba(240, 249, 255, 0.88)";
     ctx.font = `600 12px ${FONT_SEMIBOLD}`;
-    ctx.fillText("Ketik /wrapped atau fcheckpoint untuk bikin December Checkpoint kamu!", 36, VH - 26);
+    ctx.fillText("Ketik /wrapped atau fwrapped untuk bikin Murphy Wrapped kamu!", 36, VH - 26);
 
     ctx.textAlign = "right";
     ctx.fillStyle = "rgba(224, 242, 254, 0.90)";
@@ -601,7 +572,7 @@ async function createMurphyCheckpointGif({
 
   gif.finish();
   return new AttachmentBuilder(Buffer.from(gif.bytes()), {
-    name: "murphy-december-checkpoint.gif"
+    name: "murphy-wrapped.gif"
   });
 }
 

@@ -120,7 +120,7 @@ async function gatherDecemberWrappedData(guild, targetMember, client) {
   };
 }
 
-async function buildWrappedAttachment(guild, targetMember, client, mode = "gif") {
+async function buildWrappedAttachment(guild, targetMember, client, mode = "static") {
   if (mode === "static") {
     const data = await gatherDecemberWrappedData(guild, targetMember, client);
     return createMurphyWrappedCard(data);
@@ -130,7 +130,7 @@ async function buildWrappedAttachment(guild, targetMember, client, mode = "gif")
   const cacheKey = `${guild.id}:${targetMember.id}`;
   const cached = gifBufferCache.get(cacheKey);
   if (cached && Date.now() - cached.createdAt < GIF_CACHE_TTL_MS) {
-    return new AttachmentBuilder(cached.buffer, { name: "murphy-december-checkpoint.gif" });
+    return new AttachmentBuilder(cached.buffer, { name: "murphy-wrapped.gif" });
   }
 
   const data = await gatherDecemberWrappedData(guild, targetMember, client);
@@ -152,7 +152,7 @@ async function buildWrappedAttachment(guild, targetMember, client, mode = "gif")
 
 const slashData = new SlashCommandBuilder()
   .setName("wrapped")
-  .setDescription("Lihat animasi Murphy December Checkpoint (Desember 2026 Year-End Wrapped)")
+  .setDescription("Lihat Murphy Wrapped / Server Checkpoint kamu")
   .setDMPermission(false)
   .addUserOption((opt) =>
     opt.setName("member").setDescription("Member yang ingin dilihat checkpoint-nya (opsional)").setRequired(false)
@@ -160,26 +160,26 @@ const slashData = new SlashCommandBuilder()
   .addStringOption((opt) =>
     opt
       .setName("mode")
-      .setDescription("Format output (default: Animasi GIF)")
+      .setDescription("Format output (default: Gambar HD tajam)")
       .addChoices(
-        { name: "Animasi GIF (Server Checkpoint)", value: "gif" },
-        { name: "Gambar HD Statis", value: "static" }
+        { name: "Gambar HD (Tajam & Cepat)", value: "static" },
+        { name: "Animasi GIF (Server Checkpoint)", value: "gif" }
       )
       .setRequired(false)
   );
 
 module.exports = {
   name: "wrapped",
-  aliases: ["checkpoint", "recap", "murphywrapped", "decemberwrapped"],
-  description: "Lihat animasi Murphy December Checkpoint (Desember 2026).",
+  aliases: ["checkpoint", "recap", "murphywrapped"],
+  description: "Lihat kartu Murphy Wrapped / Server Checkpoint.",
   category: "general",
-  usage: "wrapped [@member] [static]",
+  usage: "wrapped [@member] [gif]",
   slashData,
   async execute(message, args, client) {
     if (!message.guild) return;
 
-    const isStatic = args.some((a) => a.toLowerCase() === "static" || a.toLowerCase() === "hd");
-    const mode = isStatic ? "static" : "gif";
+    const isGif = args.some((a) => a.toLowerCase() === "gif" || a.toLowerCase() === "anim");
+    const mode = isGif ? "gif" : "static";
 
     let targetMember = message.mentions.members.first() || null;
     if (!targetMember) {
@@ -229,7 +229,7 @@ module.exports = {
       return;
     }
 
-    const mode = interaction.options.getString("mode") || "gif";
+    const mode = interaction.options.getString("mode") || "static";
     const targetUser = interaction.options.getUser("member") || interaction.user;
     const targetMember = interaction.guild.members.cache.get(targetUser.id)
       || await interaction.guild.members.fetch(targetUser.id).catch(() => interaction.member);
