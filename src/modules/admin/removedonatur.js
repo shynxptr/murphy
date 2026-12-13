@@ -5,6 +5,7 @@ const {
   removeDonatorValue,
   replyWithTemporaryMessage
 } = require("../leaderboards/leaderboardSystem");
+const { syncDonatorAutoRolesForMember } = require("../donations/donationSystem");
 
 function extractMentionId(value) {
   const cleaned = String(value || "").replace(/[<@!>]/g, "").trim();
@@ -40,6 +41,13 @@ module.exports = {
     }
 
     const refreshed = await refreshDonatorBoardForGuild(message.guild, client).catch(() => false);
+    if (userId) {
+      const targetMember = message.guild.members.cache.get(userId)
+        || await message.guild.members.fetch(userId).catch(() => null);
+      if (targetMember) {
+        await syncDonatorAutoRolesForMember(message.guild, targetMember, 0).catch(() => null);
+      }
+    }
     const displayTarget = userId ? `<@${userId}>` : `**${deleted.displayName || rawInput}**`;
 
     await replyWithTemporaryMessage(

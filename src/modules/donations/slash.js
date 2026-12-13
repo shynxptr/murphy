@@ -5,12 +5,16 @@ const {
   SlashCommandBuilder
 } = require("discord.js");
 const {
+  addDonationRoleTier,
   handleQuickDonationSlash,
+  handleSyncDonationRolesSlash,
   handleTestDonationSlash,
   hasDonationAdminPermission,
+  removeDonationRoleTier,
   setDonationBridgeChannel,
   setDonationChannel,
   setDonationPingRole,
+  setDonationRoleTierMode,
   setDonationSupportUrl,
   showDonationSettings,
   showDonationWebhookInfo
@@ -99,6 +103,54 @@ const slashData = new SlashCommandBuilder()
   )
   .addSubcommand((subcommand) =>
     subcommand
+      .setName("tier-add")
+      .setDescription("Tambah/ubah tier Auto-Role Top Spender berdasarkan minimal total donasi")
+      .addStringOption((option) =>
+        option
+          .setName("nominal")
+          .setDescription("Minimal total donasi dalam Rupiah (contoh: 50000)")
+          .setRequired(true)
+      )
+      .addRoleOption((option) =>
+        option
+          .setName("role")
+          .setDescription("Role yang otomatis diberikan saat mencapai nominal tersebut")
+          .setRequired(true)
+      )
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName("tier-remove")
+      .setDescription("Hapus role dari daftar tier Auto-Role Top Spender")
+      .addRoleOption((option) =>
+        option
+          .setName("role")
+          .setDescription("Role yang ingin dihapus dari daftar tier")
+          .setRequired(true)
+      )
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName("tier-mode")
+      .setDescription("Pilih mode tier: Upgrade (1 role tertinggi) atau Stack (tumpuk semua tier)")
+      .addStringOption((option) =>
+        option
+          .setName("mode")
+          .setDescription("Mode pembagian role tier")
+          .addChoices(
+            { name: "Upgrade — 1 Role Tertinggi (Rekomendasi)", value: "highest" },
+            { name: "Stack — Tumpuk Semua Tier yang Tercapai", value: "stack" }
+          )
+          .setRequired(true)
+      )
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
+      .setName("sync-roles")
+      .setDescription("Baca DB Top Spender yang sudah ada & bagikan Auto-Role ke semua member yang memenuhi syarat")
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
       .setName("set-saweria-bridge")
       .setDescription("Hubungkan channel Webhook Discord Saweria agar otomatis jadi kartu Murphy & Top Spender")
       .addChannelOption((option) =>
@@ -175,6 +227,26 @@ module.exports = {
 
     if (subcommand === "kirim") {
       await handleQuickDonationSlash(interaction, client);
+      return;
+    }
+
+    if (subcommand === "tier-add") {
+      await addDonationRoleTier(interaction);
+      return;
+    }
+
+    if (subcommand === "tier-remove") {
+      await removeDonationRoleTier(interaction);
+      return;
+    }
+
+    if (subcommand === "tier-mode") {
+      await setDonationRoleTierMode(interaction);
+      return;
+    }
+
+    if (subcommand === "sync-roles") {
+      await handleSyncDonationRolesSlash(interaction);
       return;
     }
 

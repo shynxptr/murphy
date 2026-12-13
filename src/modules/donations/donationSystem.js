@@ -18,6 +18,7 @@ const {
   getDonatorRankInfo,
   refreshDonatorBoardForGuild
 } = require("../leaderboards/leaderboardSystem");
+const { listDonators } = require("../../services/leaderboardStore");
 const { createDonationCard, formatRupiah } = require("./donationCard");
 
 const DONATION_MODAL_PREFIX = "donation:modal:";
@@ -32,8 +33,52 @@ const DEFAULT_DONATION_SETTINGS = {
   pingRoleId: "everyone",
   supportUrl: "",
   webhookSecret: "",
+  roleTiers: [],
+  roleTierMode: "highest",
   accentColor: "#38bdf8"
 };
+
+function normalizeRoleTiers(rawTiers) {
+  if (!Array.isArray(rawTiers)) return [];
+  const byRoleId = new Map();
+  for (const item of rawTiers) {
+    const roleId = String(item?.roleId || "").trim();
+    const minAmount = Number.parseInt(String(item?.minAmount || 0), 10);
+    if (!/^\d{17,20}$/.test(roleId) || !Number.isInteger(minAmount) || minAmount <= 0) {
+      continue;
+    }
+    byRoleId.set(roleId, { roleId, minAmount });
+  }
+  return [...byRoleId.values()].sort((a, b) => a.minAmount - b.minAmount);
+}
+
+function normalizeRoleTierMode(rawMode) {
+  return String(rawMode || "highest").toLowerCase() === "stack" ? "stack" : "highest";
+}
+
+function computeTargetTierRoles(tiers, mode, totalAmount) {
+  const sorted = normalizeRoleTiers(tiers);
+  const safeAmount = Math.max(0, Number(totalAmount) || 0);
+  const unlocked = sorted.filter((tier) => safeAmount >= tier.minAmount);
+  const highestTier = unlocked.length ? unlocked[unlocked.length - 1] : null;
+  const resolvedMode = normalizeRoleTierMode(mode);
+
+  const desiredIds = new Set();
+  if (resolvedMode === "stack") {
+    for (const tier of unlocked) {
+      desiredIds.add(tier.roleId);
+    }
+  } else if (highestTier) {
+    desiredIds.add(highestTier.roleId);
+  }
+
+  return {
+    desiredIds,
+    unlocked,
+    highestTier,
+    mode: resolvedMode
+  };
+}
 
 function isEveryonePing(guildId, pingRoleId) {
   return pingRoleId === "everyone" || (Boolean(guildId) && pingRoleId === guildId);
@@ -78,7 +123,9 @@ function getDonationSettings(guildId) {
 
   return {
     ...DEFAULT_DONATION_SETTINGS,
-    ...(settings || {})
+    ...(settings || {}),
+    roleTiers: normalizeRoleTiers(settings?.roleTiers),
+    roleTierMode: normalizeRoleTierMode(settings?.roleTierMode)
   };
 }
 
@@ -199,6 +246,16 @@ function buildDonationStatusEmbed(guild, client) {
         name: "Tombol Support URL",
         value: settings.supportUrl ? `[Aktif](${settings.supportUrl})` : "Tidak dipasang",
         inline: true
+      },
+      {
+        name: "Auto-Role Top Spender",
+        value: settings.roleTiers.length
+          ? [
+            `Mode: **${settings.roleTierMode === "stack" ? "Stack (Tumpuk semua tier)" : "Upgrade (1 role tertinggi)"}**`,
+            ...settings.roleTiers.map((t, idx) => `${idx + 1}. ≥ **${formatRupiah(t.minAmount)}** → <@&${t.roleId}>`)
+          ].join("\n")
+          : "Belum ada tier (`/donasi tier-add`)",
+        inline: false
       },
       {
         name: "Saweria Discord Bridge",
@@ -453,6 +510,154 @@ function buildDonationActionRow(boardUrl, supportUrl) {
   return [new ActionRowBuilder().addComponents(...buttons)];
 }
 
+async function syncDonatorAutoRolesForMember(guild, member, totalAmount) {
+  if (!guild || !member || member.user?.bot) {
+    return {
+      ok: false,
+      addedRoleIds: [],
+      removedRoleIds: [],
+      skippedRoleIds: [],
+      highestTier: null
+    };
+  }
+
+  const settings = getDonationSettings(guild.id);
+  const tiers = normalizeRoleTiers(settings.roleTiers);
+  if (!tiers.length) {
+    return {
+      ok: true,
+      addedRoleIds: [],
+      removedRoleIds: [],
+      skippedRoleIds: [],
+      highestTier: null
+    };
+  }
+
+  const { desiredIds, highestTier } = computeTargetTierRoles(tiers, settings.roleTierMode, totalAmount);
+  const addedRoleIds = [];
+  const removedRoleIds = [];
+  const skippedRoleIds = [];
+
+  for (const tier of tiers) {
+    const role = guild.roles.cache.get(tier.roleId)
+      || await guild.roles.fetch(tier.roleId).catch(() => null);
+    if (!role) continue;
+
+    const shouldHave = desiredIds.has(tier.roleId);
+    const hasRole = member.roles.cache.has(tier.roleId);
+
+    if (shouldHave && !hasRole) {
+      if (!role.editable) {
+        skippedRoleIds.push(tier.roleId);
+        continue;
+      }
+      const ok = await member.roles.add(role, `Auto-role Top Spender (${formatRupiah(totalAmount)})`).then(() => true).catch(() => false);
+      if (ok) {
+        addedRoleIds.push(tier.roleId);
+      } else {
+        skippedRoleIds.push(tier.roleId);
+      }
+    } else if (!shouldHave && hasRole) {
+      if (!role.editable) {
+        skippedRoleIds.push(tier.roleId);
+        continue;
+      }
+      const ok = await member.roles.remove(role, "Penyesuaian tier Auto-role Top Spender").then(() => true).catch(() => false);
+      if (ok) {
+        removedRoleIds.push(tier.roleId);
+      } else {
+        skippedRoleIds.push(tier.roleId);
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    addedRoleIds,
+    removedRoleIds,
+    skippedRoleIds,
+    highestTier
+  };
+}
+
+async function syncAllDonatorAutoRolesForGuild(guild) {
+  const settings = getDonationSettings(guild.id);
+  const tiers = normalizeRoleTiers(settings.roleTiers);
+
+  if (!tiers.length) {
+    return {
+      ok: false,
+      reason: "Belum ada tier auto-role yang diatur. Tambah dulu lewat `/donasi tier-add nominal:<Rp> role:@Role`."
+    };
+  }
+
+  const allEntries = listDonators(guild.id);
+  const amountByUserId = new Map();
+  let guestSkipped = 0;
+
+  for (const entry of allEntries) {
+    const uid = String(entry?.userId || "");
+    if (entry?.isGuest || uid.startsWith("guest:") || !/^\d{17,20}$/.test(uid)) {
+      guestSkipped += 1;
+      continue;
+    }
+    amountByUserId.set(uid, Number(entry.amount) || 0);
+  }
+
+  // Pastikan member cache terisi supaya bisa juga bersihkan member yg pegang role tier tapi tidak ada di DB
+  await guild.members.fetch().catch(() => null);
+
+  const tierRoleIds = new Set(tiers.map((t) => t.roleId));
+  const targetUserIds = new Set(amountByUserId.keys());
+  for (const member of guild.members.cache.values()) {
+    if (member.user?.bot) continue;
+    if (member.roles.cache.some((r) => tierRoleIds.has(r.id))) {
+      targetUserIds.add(member.id);
+    }
+  }
+
+  let checkedCount = 0;
+  let updatedMembers = 0;
+  let addedCount = 0;
+  let removedCount = 0;
+  let missingMembers = 0;
+  const uneditableRoleIds = new Set();
+
+  for (const userId of targetUserIds) {
+    const member = guild.members.cache.get(userId)
+      || await guild.members.fetch(userId).catch(() => null);
+    if (!member) {
+      missingMembers += 1;
+      continue;
+    }
+
+    checkedCount += 1;
+    const totalAmount = amountByUserId.get(userId) || 0;
+    const res = await syncDonatorAutoRolesForMember(guild, member, totalAmount);
+
+    if (res.addedRoleIds.length || res.removedRoleIds.length) {
+      updatedMembers += 1;
+      addedCount += res.addedRoleIds.length;
+      removedCount += res.removedRoleIds.length;
+    }
+    for (const rid of res.skippedRoleIds) {
+      uneditableRoleIds.add(rid);
+    }
+  }
+
+  return {
+    ok: true,
+    dbCount: amountByUserId.size,
+    checkedCount,
+    updatedMembers,
+    addedCount,
+    removedCount,
+    guestSkipped,
+    missingMembers,
+    uneditableRoleIds: [...uneditableRoleIds]
+  };
+}
+
 /**
  * Core Hybrid Publisher: dipakai oleh Manual Slash/Modal DAN Webhook Otomatis!
  */
@@ -511,6 +716,7 @@ async function publishDonationAnnouncement(guild, client, {
     isLeader: false
   };
   let refreshedBoard = false;
+  let roleSyncResult = { addedRoleIds: [], removedRoleIds: [], skippedRoleIds: [], highestTier: null };
 
   if (!isTest) {
     rankBefore = getDonatorRankInfo(guild.id, leaderboardKey);
@@ -522,6 +728,9 @@ async function publishDonationAnnouncement(guild, client, {
     );
     rankInfo = getDonatorRankInfo(guild.id, leaderboardKey);
     refreshedBoard = await refreshDonatorBoardForGuild(guild, client).catch(() => false);
+    if (donorMember) {
+      roleSyncResult = await syncDonatorAutoRolesForMember(guild, donorMember, rankInfo.amount).catch(() => roleSyncResult);
+    }
   } else {
     const existing = getDonatorRankInfo(guild.id, leaderboardKey);
     rankInfo = {
@@ -572,9 +781,14 @@ async function publishDonationAnnouncement(guild, client, {
     ? `Total akumulasi: **${formatRupiah(rankInfo.amount)}** • Peringkat **#${rankInfo.rank}** di Top Spender.`
     : "";
 
+  const unlockedRoleLine = roleSyncResult.addedRoleIds.length
+    ? `🎖️ Selamat! ${donorDisplay} mendapatkan role ${roleSyncResult.addedRoleIds.map((id) => `<@&${id}>`).join(", ")}!`
+    : "";
+
   const contentLines = [
     [...pingParts, headline].join(" ").trim(),
-    subLine
+    subLine,
+    unlockedRoleLine
   ].filter(Boolean);
 
   const components = buildDonationActionRow(boardUrl, settings.supportUrl);
@@ -611,8 +825,132 @@ async function publishDonationAnnouncement(guild, client, {
     rankInfo,
     isNewLeader,
     refreshedBoard,
-    boardUrl
+    boardUrl,
+    roleSyncResult
   };
+}
+
+async function addDonationRoleTier(interaction) {
+  const rawNominal = interaction.options.getString("nominal", true);
+  const role = interaction.options.getRole("role", true);
+  const minAmount = parseAmount(rawNominal);
+
+  if (!Number.isInteger(minAmount) || minAmount <= 0) {
+    await interaction.reply({
+      embeds: [buildErrorEmbed("Nominal minimal harus berupa angka lebih besar dari 0 (contoh: `50000`).")],
+      flags: MessageFlags.Ephemeral
+    });
+    return;
+  }
+
+  if (role.id === interaction.guildId || role.managed) {
+    await interaction.reply({
+      embeds: [buildErrorEmbed("Role `@everyone` atau role bawaan bot/boost tidak bisa dipakai sebagai auto-role donatur.")],
+      flags: MessageFlags.Ephemeral
+    });
+    return;
+  }
+
+  updateDonationSettings(interaction.guildId, (current) => {
+    const others = normalizeRoleTiers(current.roleTiers).filter((t) => t.roleId !== role.id);
+    return {
+      ...current,
+      roleTiers: normalizeRoleTiers([...others, { roleId: role.id, minAmount }])
+    };
+  });
+
+  const hierarchyNote = role.editable
+    ? ""
+    : "\n\n⚠️ **Perhatian:** Posisi role bot **Murphy** saat ini masih berada **di bawah** role ini di Server Settings → Roles. Geser role bot ke atas agar bot bisa memasangkan role secara otomatis!";
+
+  await interaction.reply({
+    embeds: [
+      buildSuccessEmbed(
+        "Tier Auto-Role Ditambahkan",
+        `Member dengan total donasi ≥ **${formatRupiah(minAmount)}** akan otomatis mendapat role ${role}.\nJalankan \`/donasi sync-roles\` untuk langsung membagikan role ini ke donatur lama di database!${hierarchyNote}`
+      )
+    ],
+    flags: MessageFlags.Ephemeral
+  });
+}
+
+async function removeDonationRoleTier(interaction) {
+  const role = interaction.options.getRole("role", true);
+  const before = getDonationSettings(interaction.guildId).roleTiers;
+  const exists = before.some((t) => t.roleId === role.id);
+
+  if (!exists) {
+    await interaction.reply({
+      embeds: [buildErrorEmbed(`Role ${role} tidak ada di daftar tier auto-role donatur.`)],
+      flags: MessageFlags.Ephemeral
+    });
+    return;
+  }
+
+  updateDonationSettings(interaction.guildId, (current) => ({
+    ...current,
+    roleTiers: normalizeRoleTiers(current.roleTiers).filter((t) => t.roleId !== role.id)
+  }));
+
+  await interaction.reply({
+    embeds: [buildSuccessEmbed("Tier Auto-Role Dihapus", `Role ${role} telah dihapus dari daftar tier auto-role Top Spender.`)],
+    flags: MessageFlags.Ephemeral
+  });
+}
+
+async function setDonationRoleTierMode(interaction) {
+  const mode = normalizeRoleTierMode(interaction.options.getString("mode", true));
+
+  updateDonationSettings(interaction.guildId, (current) => ({
+    ...current,
+    roleTierMode: mode
+  }));
+
+  await interaction.reply({
+    embeds: [
+      buildSuccessEmbed(
+        "Mode Auto-Role Diperbarui",
+        mode === "stack"
+          ? "Mode diubah ke **Stack (Tumpuk)** — member mendapat semua role tier yang sudah tercapai.\nJalankan `/donasi sync-roles` untuk menerapkan ke semua member sekarang."
+          : "Mode diubah ke **Upgrade (1 Role Tertinggi)** — member otomatis memakai 1 role tier tertingginya dan role tier di bawahnya dilepas.\nJalankan `/donasi sync-roles` untuk menerapkan ke semua member sekarang."
+      )
+    ],
+    flags: MessageFlags.Ephemeral
+  });
+}
+
+async function handleSyncDonationRolesSlash(interaction) {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+  const result = await syncAllDonatorAutoRolesForGuild(interaction.guild);
+  if (!result.ok) {
+    await interaction.editReply({ embeds: [buildErrorEmbed(result.reason)] });
+    return;
+  }
+
+  const lines = [
+    `Sinkronisasi dari database Top Spender selesai!`,
+    "",
+    `• **Data Member di DB:** ${result.dbCount} member *(+ ${result.guestSkipped} guest dilewati)*`,
+    `• **Member Diperiksa:** ${result.checkedCount} member`,
+    `• **Member Diperbarui:** ${result.updatedMembers} member`,
+    `• **Role Dipasang:** ${result.addedCount} • **Role Dilepas:** ${result.removedCount}`
+  ];
+
+  if (result.missingMembers > 0) {
+    lines.push(`• **Sudah keluar server:** ${result.missingMembers} user`);
+  }
+
+  if (result.uneditableRoleIds.length > 0) {
+    lines.push(
+      "",
+      `⚠️ **Role gagal diatur (posisi role bot masih di bawah):** ${result.uneditableRoleIds.map((id) => `<@&${id}>`).join(", ")}`
+    );
+  }
+
+  await interaction.editReply({
+    embeds: [buildSuccessEmbed("Sinkronisasi Auto-Role Selesai", lines.join("\n"))]
+  });
 }
 
 async function setDonationBridgeChannel(interaction) {
@@ -1109,21 +1447,30 @@ async function handleDonationModalSubmit(interaction, client) {
 
 module.exports = {
   DEFAULT_DONATION_SETTINGS,
+  addDonationRoleTier,
+  computeTargetTierRoles,
   ensureDonationWebhookSecret,
   getDonationSettings,
   handleDonationModalSubmit,
   handleDonationWebhookBridgeMessage,
   handleQuickDonationSlash,
+  handleSyncDonationRolesSlash,
   handleTestDonationSlash,
   hasDonationAdminPermission,
+  normalizeRoleTierMode,
+  normalizeRoleTiers,
   parseAmount,
   parseSaweriaBridgeMessage,
   publishDonationAnnouncement,
+  removeDonationRoleTier,
   resolveWebhookDonorMember,
   setDonationBridgeChannel,
   setDonationChannel,
   setDonationPingRole,
+  setDonationRoleTierMode,
   setDonationSupportUrl,
   showDonationSettings,
-  showDonationWebhookInfo
+  showDonationWebhookInfo,
+  syncAllDonatorAutoRolesForGuild,
+  syncDonatorAutoRolesForMember
 };
