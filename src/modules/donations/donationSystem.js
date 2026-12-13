@@ -652,8 +652,8 @@ function parseSaweriaBridgeMessage(message) {
 
   if (!combined) return null;
 
-  // Bersihkan markdown bold/italic agar "Donatur:" tetap terbaca walau ditulis "**Donatur:**"
-  const plain = combined.replace(/[*_`~]/g, "");
+  // Bersihkan markdown bold/code/strike tanpa menghapus "_" agar username Discord (misal @sensen_) tetap utuh
+  const plain = combined.replace(/[*`~]/g, "");
 
   // 1. Format terstruktur (Donatur: ... / Nominal: ... / Pesan: ...)
   const structDonor = plain.match(/^(?:donatur|nama|supporter|dari)\s*:\s*(.+)$/im);
@@ -671,9 +671,10 @@ function parseSaweriaBridgeMessage(message) {
     }
   }
 
-  // 2. Format Saweria Discord (dengan "Rp", "IDR", atau angka setelah "memberikan/donated/sebesar")
+  // 2. Format Saweria Discord (termasuk "Yay kamu dapet 1.000 dari jajang", "Rp...", "IDR...", dll)
   const currencyMatch = plain.match(/(?:Rp\.?|IDR)\s*([\d.,]+)/i)
-    || plain.match(/(?:memberikan|memberi|donated|gave|sebesar|mentraktir|mendukung)\s+(?:Rp\.?\s*|IDR\s*)?([\d.,]{3,})/i);
+    || plain.match(/(?:dapet|dapat|mendapat(?:kan)?|terima|menerima|got|received|memberikan|memberi|donated|gave|sebesar|mentraktir|mendukung)\s+(?:Rp\.?\s*|IDR\s*)?([\d.,]+)/i)
+    || plain.match(/\b([\d.,]{3,})\s+(?:dari|from)\s+/i);
   if (!currencyMatch) return null;
 
   const amount = parseAmount(currencyMatch[1]);
@@ -683,23 +684,23 @@ function parseSaweriaBridgeMessage(message) {
   const firstLine = lines[0] || "";
 
   let donorName = "";
+  const dariMatch = firstLine.match(/(?:dari|from)\s+([^\n!:]+)/i)
+    || plain.match(/(?:dari|from)\s+([^\n!:]+)/i);
   const verbMatch = firstLine.match(/^(.+?)\s+(?:baru saja|just|telah|memberikan|memberi|donated|gave|mendukung|mentraktir)/i);
-  if (verbMatch) {
+
+  if (dariMatch) {
+    donorName = dariMatch[1];
+  } else if (verbMatch) {
     donorName = verbMatch[1];
-  } else {
-    const dariMatch = plain.match(/(?:dari|from)\s+([^\n!:]+)/i);
-    if (dariMatch) {
-      donorName = dariMatch[1];
-    } else if (message.embeds?.[0]?.title && !/(?:rp\.?|idr)\s*\d/i.test(message.embeds[0].title)) {
-      donorName = message.embeds[0].title;
-    } else if (message.embeds?.[0]?.author?.name) {
-      donorName = message.embeds[0].author.name;
-    }
+  } else if (message.embeds?.[0]?.title && !/(?:rp\.?|idr|\d[\d.,]*)/i.test(message.embeds[0].title)) {
+    donorName = message.embeds[0].title;
+  } else if (message.embeds?.[0]?.author?.name) {
+    donorName = message.embeds[0].author.name;
   }
 
   donorName = String(donorName || "Donatur Saweria")
-    .replace(/[*_`~<>]/g, "")
-    .replace(/^[^a-zA-Z0-9@]+/, "")
+    .replace(/[*`~<>]/g, "")
+    .replace(/^[^a-zA-Z0-9@_]+/, "")
     .trim() || "Donatur Saweria";
 
   const remainingLines = lines.slice(1).filter((line) => !/^(?:rp\.?|idr)?\s*[\d.,]+$/i.test(line));
