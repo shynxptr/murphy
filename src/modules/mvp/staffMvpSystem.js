@@ -458,10 +458,6 @@ async function buildStaffMvpBoardPayload(guild, client) {
     return `${medal} <@${item.userId}> — **${item.totalPoints.toLocaleString("id-ID")} pts**`;
   });
 
-  const imageEmbed = new EmbedBuilder()
-    .setColor("#38bdf8")
-    .setImage(`attachment://${card.name}`);
-
   const listEmbed = new EmbedBuilder()
     .setColor("#38bdf8")
     .setTitle(`Best Staff of The Month — Season ${state.seasonNumber || window.seasonNumber} • Month ${state.monthInSeason || window.monthInSeason}`)
@@ -474,7 +470,7 @@ async function buildStaffMvpBoardPayload(guild, client) {
     .setTimestamp();
 
   return {
-    embeds: [imageEmbed, listEmbed],
+    embeds: [listEmbed],
     files: [card],
     ranked
   };

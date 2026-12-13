@@ -454,21 +454,8 @@ async function buildBoardPayload(guild, boardKey, timezone) {
     footerLeft: "Murphy"
   });
 
-  const embed = new EmbedBuilder()
-    .setColor("#38bdf8")
-    .setAuthor({
-      name: meta.title,
-      iconURL: getGuildIconUrl(guild) || undefined
-    })
-    .setFooter({
-      text: "Murphy. | path of our own.",
-      iconURL: getGuildIconUrl(guild) || undefined
-    })
-    .setTimestamp()
-    .setImage(`attachment://${card.name}`);
-
   return {
-    embeds: [embed],
+    embeds: [],
     files: [card]
   };
 }

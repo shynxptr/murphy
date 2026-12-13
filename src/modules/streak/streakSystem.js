@@ -601,15 +601,12 @@ async function sendStreakNotificationToChannel(channel, pair, client = null) {
 
   const dateKey = getTodayDateKey(settings.timezone);
   const content = `🔥 ${leftMember} & ${rightMember}, ${pickStreakLine(pair, dateKey)}`;
-  const embed = buildStreakNotificationEmbed(
-    destinationChannel,
-    pair,
-    card?.name,
-    settings.timezone
-  );
   const payload = card
-    ? { content, embeds: [embed], files: [card] }
-    : { content, embeds: [embed] };
+    ? { content, files: [card] }
+    : {
+      content,
+      embeds: [buildStreakNotificationEmbed(destinationChannel, pair, "", settings.timezone)]
+    };
 
   await destinationChannel.send(payload).catch(() => null);
 }
@@ -808,7 +805,6 @@ async function sendStreakInfo(message, client, options = {}) {
 
   if (card) {
     await replyWithTemporaryMessage(message, {
-      embeds: [buildStreakBoardCardEmbed(message.guild, targetMember, data, card.name)],
       files: [card]
     }, client);
     return true;
@@ -861,16 +857,12 @@ async function refreshStreakTopBoardForGuild(guild, client, options = {}) {
       return null;
     });
 
-    const payload = {
-      embeds: [buildStreakTopBoardEmbed(guild, data, card?.name)]
-    };
-
-    if (card) {
-      payload.files = [card];
-    }
+    const payload = card
+      ? { embeds: [], files: [card] }
+      : { embeds: [buildStreakTopBoardEmbed(guild, data, "")] };
 
     if (boardMessage) {
-      await boardMessage.edit(payload).catch(() => null);
+      await boardMessage.edit({ ...payload, attachments: [] }).catch(() => null);
     } else {
       boardMessage = await channel.send(payload).catch(() => null);
     }

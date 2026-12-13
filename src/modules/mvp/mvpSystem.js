@@ -568,10 +568,6 @@ async function buildMvpBoardPayload(guild, client, { mode = "monthly" } = {}) {
 
   const accentColor = window.isOffSeason ? "#64748b" : (isSeasonMode ? "#fbbf24" : "#38bdf8");
 
-  const imageEmbed = new EmbedBuilder()
-    .setColor(accentColor)
-    .setImage("attachment://murphy-mvp-leaderboard.jpg");
-
   const listEmbed = new EmbedBuilder()
     .setColor(accentColor)
     .setTitle(
@@ -600,7 +596,7 @@ async function buildMvpBoardPayload(guild, client, { mode = "monthly" } = {}) {
     .setTimestamp();
 
   return {
-    embeds: [imageEmbed, listEmbed],
+    embeds: [listEmbed],
     files: [cardAttachment]
   };
 }
