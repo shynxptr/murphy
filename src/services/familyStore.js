@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { readJsonWithBackup, writeJsonAtomicAsync, writeJsonAtomicSync } = require("../utils/atomicJson");
 
 const dataDirectory = path.join(__dirname, "..", "..", "data");
 const dataFile = path.join(dataDirectory, "family.json");
@@ -21,16 +22,9 @@ function readStore() {
     return cachedStore;
   }
   ensureStore();
-  try {
-    const raw = fs.readFileSync(dataFile, "utf8");
-    const parsed = JSON.parse(raw || "{}");
-    cachedStore = { guilds: parsed.guilds || {} };
-    return cachedStore;
-  } catch (error) {
-    console.error("[FamilyStore] Failed to read family.json:", error);
-    cachedStore = { guilds: {} };
-    return cachedStore;
-  }
+  const parsed = readJsonWithBackup(dataFile, () => ({ guilds: {} }));
+  cachedStore = { guilds: parsed?.guilds || {} };
+  return cachedStore;
 }
 
 function flushStoreSync() {
@@ -40,8 +34,7 @@ function flushStoreSync() {
   }
   if (!cachedStore) return;
   try {
-    ensureStore();
-    fs.writeFileSync(dataFile, `${JSON.stringify(cachedStore, null, 2)}\n`, "utf8");
+    writeJsonAtomicSync(dataFile, cachedStore);
   } catch (error) {
     console.error("[FamilyStore] Failed to write family.json:", error);
   }
@@ -52,9 +45,7 @@ function scheduleWriteStore() {
   flushTimer = setTimeout(() => {
     flushTimer = null;
     if (!cachedStore) return;
-    ensureStore();
-    const payload = `${JSON.stringify(cachedStore, null, 2)}\n`;
-    fs.promises.writeFile(dataFile, payload, "utf8").catch((error) => {
+    writeJsonAtomicAsync(dataFile, cachedStore).catch((error) => {
       console.error("[FamilyStore] Async write failed:", error);
     });
   }, 1000);

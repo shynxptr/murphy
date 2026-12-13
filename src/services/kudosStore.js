@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { readJsonWithBackup, writeJsonAtomicAsync, writeJsonAtomicSync } = require("../utils/atomicJson");
 
 const dataDirectory = path.join(__dirname, "..", "..", "data");
 const dataFile = path.join(dataDirectory, "kudos.json");
@@ -35,16 +36,9 @@ function ensureStore() {
 function readStore() {
   if (cachedStore) return cachedStore;
   ensureStore();
-  try {
-    const raw = fs.readFileSync(dataFile, "utf8");
-    const parsed = JSON.parse(raw || "{}");
-    cachedStore = { guilds: parsed.guilds || {} };
-    return cachedStore;
-  } catch (error) {
-    console.error("Failed to read kudos store:", error);
-    cachedStore = createEmptyStore();
-    return cachedStore;
-  }
+  const parsed = readJsonWithBackup(dataFile, createEmptyStore);
+  cachedStore = { guilds: parsed?.guilds || {} };
+  return cachedStore;
 }
 
 function flushStoreSync() {
@@ -55,8 +49,7 @@ function flushStoreSync() {
   }
   isDirty = false;
   try {
-    ensureStore();
-    fs.writeFileSync(dataFile, `${JSON.stringify(cachedStore, null, 2)}\n`, "utf8");
+    writeJsonAtomicSync(dataFile, cachedStore);
   } catch (error) {
     console.error("Failed to flush kudos store:", error);
   }
@@ -69,8 +62,7 @@ function scheduleWrite() {
     flushTimer = null;
     if (!isDirty || !cachedStore) return;
     isDirty = false;
-    const payload = `${JSON.stringify(cachedStore, null, 2)}\n`;
-    fs.promises.writeFile(dataFile, payload, "utf8").catch((error) => {
+    writeJsonAtomicAsync(dataFile, cachedStore).catch((error) => {
       console.error("Failed to write kudos store:", error);
       isDirty = true;
     });
