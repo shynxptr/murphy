@@ -16,6 +16,7 @@ const {
   computeSeasonWindow,
   isExcludedStaffMember
 } = require("../mvp/mvpSystem");
+const { trackStaffKudosReceived } = require("../mvp/staffMvpSystem");
 
 const MAX_KUDOS_SENT_PER_DAY = 3;
 const SAME_PAIR_COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -72,6 +73,7 @@ async function processSendKudos({ guild, senderMember, targetMember, text, clien
 
   // Award MVP bonus points if active season, receiver is member (non-staff), and under daily receiver cap
   let mvpAwarded = 0;
+  let staffMvpAwarded = 0;
   const seasonWindow = computeSeasonWindow();
   const receiverDailyKey = `${todayKey}:${targetMember.id}`;
   const receiverAwardedToday = state.dailyReceiverMvpPoints?.[receiverDailyKey] || 0;
@@ -87,6 +89,8 @@ async function processSendKudos({ guild, senderMember, targetMember, text, clien
       addMvpBonusPoints(guild.id, targetMember.id, pts, `Kudos dari ${senderMember.displayName}`, senderMember.id);
       mvpAwarded = pts;
     }
+  } else {
+    staffMvpAwarded = trackStaffKudosReceived(guild, targetMember, client);
   }
 
   let newCount = 0;
@@ -152,7 +156,8 @@ async function processSendKudos({ guild, senderMember, targetMember, text, clien
         "",
         `**Dari:** ${senderMember}`,
         `**Untuk:** ${targetMember} *(Total ${newCount} kudos)*`,
-        mvpAwarded > 0 ? `**Bonus MVP:** +${mvpAwarded} PTS` : null
+        mvpAwarded > 0 ? `**Bonus MVP:** +${mvpAwarded} PTS` : null,
+        staffMvpAwarded > 0 ? `**Bonus Best Staff:** +${staffMvpAwarded} PTS` : null
       ].filter(Boolean).join("\n")
     )
     .setThumbnail(targetMember.user.displayAvatarURL({ extension: "png", forceStatic: true, size: 256 }))

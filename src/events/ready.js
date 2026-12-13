@@ -11,6 +11,7 @@ const { startVoiceAutoRoleScheduler } = require("../modules/voice-roles/voiceAut
 const { startSocialAlertScheduler } = require("../modules/social-alerts/socialAlertSystem");
 const { warmupWelcomeCardBackground } = require("../modules/community/welcomeCard");
 const { startMvpScheduler } = require("../modules/mvp/mvpSystem");
+const { startStaffMvpScheduler } = require("../modules/mvp/staffMvpSystem");
 
 module.exports = {
   name: "clientReady",
@@ -67,6 +68,7 @@ module.exports = {
     startVoiceAutoRoleScheduler(client);
     startSocialAlertScheduler(client);
     startMvpScheduler(client);
+    startStaffMvpScheduler(client);
     await initInviteTracker(client).catch((error) => {
       console.error("Failed to initialize invite tracker:", error);
     });

@@ -10,6 +10,7 @@ const { getGuildSettings } = require("../../services/guildConfigService");
 const { getEffectiveGuildSettings } = require("../../utils/guildSettings");
 const { getTicketPriorityFlair } = require("../levels/levelSystem");
 const { buildTicketLogEmbed, sendTicketArchive, sendTicketLog } = require("../../services/ticketLogSystem");
+const { trackStaffTicketAction } = require("../mvp/staffMvpSystem");
 
 const CLOSE_TICKET_BUTTON_ID = "ticket:close";
 const TICKET_TYPE_PREFIX = "ticket:type:";
@@ -529,6 +530,8 @@ async function handleTicketClaimButton(interaction, client) {
     content: `🧠 Tiket ini telah di-claim oleh ${interaction.user}.`
   });
 
+  trackStaffTicketAction(interaction.guild, interaction.member, client).catch(() => null);
+
   // Log ticket claimed
   await sendTicketLog(interaction.guild, buildTicketLogEmbed({
     title: "Ticket Claimed",
@@ -667,6 +670,8 @@ async function handleTicketApproveButton(interaction, client) {
     content: `${targetMember}`,
     embeds: [successEmbed]
   });
+
+  trackStaffTicketAction(interaction.guild, interaction.member, client).catch(() => null);
 
   // Log ticket approved
   await sendTicketLog(interaction.guild, buildTicketLogEmbed({

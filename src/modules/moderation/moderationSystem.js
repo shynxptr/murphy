@@ -13,6 +13,7 @@ const {
 const { getGuildSettings, updateGuildSettings } = require("../../services/guildConfigService");
 const { createCase, listCases, updateCases } = require("../../services/moderationStore");
 const { sendModLog } = require("./modLogSystem");
+const { trackStaffModerationAction } = require("../mvp/staffMvpSystem");
 
 const MOD_PANEL_PREFIX = "mod:panel:";
 const MOD_MODAL_PREFIX = "mod:modal:";
@@ -690,6 +691,7 @@ async function warnMember(targetMember, moderatorUser, reason, client) {
   });
 
   await sendModLog(targetMember.guild, "warn", embed);
+  trackStaffModerationAction(targetMember.guild, moderatorUser.id, client).catch(() => null);
 
   return {
     caseEntry: createdCase,
@@ -785,6 +787,7 @@ async function timeoutMember(targetMember, moderatorUser, durationMs, reason, cl
   });
 
   await sendModLog(targetMember.guild, "mute", embed);
+  trackStaffModerationAction(targetMember.guild, moderatorUser.id, client).catch(() => null);
 
   return {
     caseEntry: createdCase,
@@ -860,6 +863,7 @@ async function kickMember(targetMember, moderatorUser, reason, client) {
   });
 
   await sendModLog(targetMember.guild, "kick", embed);
+  trackStaffModerationAction(targetMember.guild, moderatorUser.id, client).catch(() => null);
 
   return {
     caseEntry: createdCase,
@@ -901,6 +905,7 @@ async function banMember(targetMember, moderatorUser, reason, client) {
   });
 
   await sendModLog(targetMember.guild, "ban", embed);
+  trackStaffModerationAction(targetMember.guild, moderatorUser.id, client).catch(() => null);
 
   return {
     caseEntry: createdCase,

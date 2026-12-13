@@ -11,6 +11,7 @@ const {
 } = require("discord.js");
 const { getEffectiveGuildSettings } = require("../../utils/guildSettings");
 const { getTicketType } = require("./ticketSystem");
+const { trackStaffTicketRatingByName } = require("../mvp/staffMvpSystem");
 
 const TICKET_FEEDBACK_BUTTON_PREFIX = "ticket-feedback:rate:";
 const TICKET_FEEDBACK_MODAL_PREFIX = "ticket-feedback:modal:";
@@ -274,6 +275,10 @@ async function handleTicketFeedbackModalSubmit(interaction, client) {
     }).catch(() => null);
     return true;
   }
+
+  await trackStaffTicketRatingByName(interaction.guild, staffName, rating, client).catch((err) => {
+    console.warn("[TicketFeedback] Failed to track Staff MVP rating:", err.message);
+  });
 
   await interaction.editReply({
     content: "Terima kasih, feedback kamu berhasil dikirim."

@@ -22,6 +22,7 @@ const {
 } = require("../modules/afk/afkSystem");
 const { handleAutoThreadMessage } = require("../modules/autothread/autoThreadSystem");
 const { trackMvpChatMessage } = require("../modules/mvp/mvpSystem");
+const { trackStaffMvpChatMessage } = require("../modules/mvp/staffMvpSystem");
 const { handleSocialWebhookBridgeMessage } = require("../modules/social-alerts/socialAlertSystem");
 
 module.exports = {
@@ -50,6 +51,10 @@ module.exports = {
 
     trackMvpChatMessage(message, client).catch((error) => {
       console.error("Failed to track MVP chat message:", error);
+    });
+
+    trackStaffMvpChatMessage(message, client).catch((error) => {
+      console.error("Failed to track Staff MVP chat message:", error);
     });
 
     const questionAfkContext = parseQuestionAfkCommand(message.content);
