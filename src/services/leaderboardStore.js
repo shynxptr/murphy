@@ -374,6 +374,15 @@ function addVoiceDuration(guildId, userId, durationMs) {
   }));
 }
 
+function setVoiceDuration(guildId, userId, durationMs) {
+  return updateEntry("voiceTotals", guildId, userId, () => ({
+    guildId,
+    userId,
+    totalMs: Math.max(0, Math.round(Number(durationMs) || 0)),
+    updatedAt: new Date().toISOString()
+  }));
+}
+
 function addVoiceDurationByChannel(guildId, userId, channelId, durationMs) {
   if (!channelId || durationMs <= 0) {
     return null;
@@ -605,6 +614,7 @@ module.exports = {
   removeDonator,
   startVoicePairSession,
   setDonatorAmount,
+  setVoiceDuration,
   startVoiceSession,
   stopVoicePairSession,
   stopVoiceSession,
