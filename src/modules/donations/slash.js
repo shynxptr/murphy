@@ -8,6 +8,7 @@ const {
   handleQuickDonationSlash,
   handleTestDonationSlash,
   hasDonationAdminPermission,
+  setDonationBridgeChannel,
   setDonationChannel,
   setDonationPingRole,
   setDonationSupportUrl,
@@ -98,6 +99,18 @@ const slashData = new SlashCommandBuilder()
   )
   .addSubcommand((subcommand) =>
     subcommand
+      .setName("set-saweria-bridge")
+      .setDescription("Hubungkan channel Webhook Discord Saweria agar otomatis jadi kartu Murphy & Top Spender")
+      .addChannelOption((option) =>
+        option
+          .setName("channel")
+          .setDescription("Channel tempat Webhook Discord Saweria mengirim pesan (kosongkan untuk matikan)")
+          .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+          .setRequired(false)
+      )
+  )
+  .addSubcommand((subcommand) =>
+    subcommand
       .setName("webhook")
       .setDescription("Lihat URL Webhook otomatis untuk Saweria / Trakteer / BagiBagi / Sociabuzz")
   )
@@ -162,6 +175,11 @@ module.exports = {
 
     if (subcommand === "kirim") {
       await handleQuickDonationSlash(interaction, client);
+      return;
+    }
+
+    if (subcommand === "set-saweria-bridge") {
+      await setDonationBridgeChannel(interaction);
       return;
     }
 

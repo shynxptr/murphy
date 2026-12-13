@@ -24,6 +24,7 @@ const { handleAutoThreadMessage } = require("../modules/autothread/autoThreadSys
 const { trackMvpChatMessage } = require("../modules/mvp/mvpSystem");
 const { trackStaffMvpChatMessage } = require("../modules/mvp/staffMvpSystem");
 const { handleSocialWebhookBridgeMessage } = require("../modules/social-alerts/socialAlertSystem");
+const { handleDonationWebhookBridgeMessage } = require("../modules/donations/donationSystem");
 
 module.exports = {
   name: "messageCreate",
@@ -36,6 +37,10 @@ module.exports = {
       if (message.webhookId) {
         const handledWebhook = await handleSocialWebhookBridgeMessage(message, client);
         if (handledWebhook) {
+          return;
+        }
+        const handledDonationWebhook = await handleDonationWebhookBridgeMessage(message, client);
+        if (handledDonationWebhook) {
           return;
         }
       }

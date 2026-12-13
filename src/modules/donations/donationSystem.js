@@ -27,6 +27,7 @@ const DONATION_NOTE_INPUT_ID = "donation_note";
 
 const DEFAULT_DONATION_SETTINGS = {
   channelId: "",
+  bridgeChannelId: "",
   pingRoleId: "everyone",
   supportUrl: "",
   webhookSecret: "",
@@ -195,6 +196,13 @@ function buildDonationStatusEmbed(guild, client) {
         name: "Tombol Support URL",
         value: settings.supportUrl ? `[Aktif](${settings.supportUrl})` : "Tidak dipasang",
         inline: true
+      },
+      {
+        name: "Saweria Discord Bridge",
+        value: settings.bridgeChannelId
+          ? `<#${settings.bridgeChannelId}> *(aktif menangkap webhook Discord Saweria)*`
+          : "Belum diatur (`/donasi set-saweria-bridge`)",
+        inline: false
       },
       {
         name: "Mode Hybrid Webhook",
@@ -580,6 +588,160 @@ async function publishDonationAnnouncement(guild, client, {
   };
 }
 
+async function setDonationBridgeChannel(interaction) {
+  const channel = interaction.options.getChannel("channel");
+
+  if (channel && !isSupportedDonationChannel(channel)) {
+    await interaction.reply({
+      embeds: [buildErrorEmbed("Channel bridge harus berupa text channel yang bisa dibaca bot.")],
+      flags: MessageFlags.Ephemeral
+    });
+    return;
+  }
+
+  updateDonationSettings(interaction.guildId, (current) => ({
+    ...current,
+    bridgeChannelId: channel ? channel.id : ""
+  }));
+
+  await interaction.reply({
+    embeds: [
+      buildSuccessEmbed(
+        "Saweria Discord Bridge Diperbarui",
+        channel
+          ? [
+            `Bot sekarang otomatis memantau pesan **Webhook Discord Saweria** di ${channel}.`,
+            "",
+            "**Template pesan yang disarankan di Saweria → Integration → Discord:**",
+            "```",
+            "Donatur: {donator}",
+            "Nominal: {amount}",
+            "Pesan: {message}",
+            "```",
+            "*(Format bawaan Saweria juga tetap terbaca otomatis!)*"
+          ].join("\n")
+          : "Saweria Discord Bridge dimatikan."
+      )
+    ],
+    flags: MessageFlags.Ephemeral
+  });
+}
+
+function parseSaweriaBridgeMessage(message) {
+  const embedTexts = (message.embeds || []).flatMap((embed) => {
+    const parts = [];
+    if (embed.author?.name) parts.push(embed.author.name);
+    if (embed.title) parts.push(embed.title);
+    if (embed.description) parts.push(embed.description);
+    if (Array.isArray(embed.fields)) {
+      for (const f of embed.fields) {
+        parts.push(`${f.name || ""}: ${f.value || ""}`);
+      }
+    }
+    return parts;
+  });
+
+  const combined = [message.content || "", ...embedTexts]
+    .map((s) => String(s).trim())
+    .filter(Boolean)
+    .join("\n")
+    .trim();
+
+  if (!combined) return null;
+
+  // 1. Format terstruktur (Donatur: ... / Nominal: ... / Pesan: ...)
+  const structDonor = combined.match(/^(?:donatur|nama|supporter|dari)\s*:\s*(.+)$/im);
+  const structAmount = combined.match(/^(?:nominal|jumlah|amount)\s*:\s*(.+)$/im);
+  const structNote = combined.match(/^(?:pesan|catatan|message)\s*:\s*([\s\S]+)$/im);
+
+  if (structAmount) {
+    const amount = parseAmount(structAmount[1]);
+    if (Number.isInteger(amount) && amount > 0) {
+      return {
+        donorName: (structDonor?.[1] || "Donatur Saweria").replace(/[*_`~]/g, "").trim(),
+        amount,
+        note: (structNote?.[1] || "").trim().slice(0, 300)
+      };
+    }
+  }
+
+  // 2. Format bawaan Saweria Discord ("Budi baru saja memberikan Rp50.000!" / "Rp 50.000 dari Budi")
+  const rpMatch = combined.match(/Rp\.?\s*([\d.,]+)/i);
+  if (!rpMatch) return null;
+
+  const amount = parseAmount(rpMatch[1]);
+  if (!Number.isInteger(amount) || amount <= 0) return null;
+
+  const lines = combined.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const firstLine = lines[0] || "";
+
+  let donorName = "";
+  const verbMatch = firstLine.match(/^(.+?)\s+(?:baru saja|just|telah|memberikan|donated|gave|mendukung|mentraktir)/i);
+  if (verbMatch) {
+    donorName = verbMatch[1];
+  } else {
+    const dariMatch = combined.match(/(?:dari|from)\s+([^\n!:]+)/i);
+    if (dariMatch) {
+      donorName = dariMatch[1];
+    } else if (message.embeds?.[0]?.title && !/rp\.?\s*\d/i.test(message.embeds[0].title)) {
+      donorName = message.embeds[0].title;
+    } else if (message.embeds?.[0]?.author?.name) {
+      donorName = message.embeds[0].author.name;
+    }
+  }
+
+  donorName = String(donorName || "Donatur Saweria")
+    .replace(/[*_`~<>]/g, "")
+    .replace(/^[^a-zA-Z0-9@]+/, "")
+    .trim() || "Donatur Saweria";
+
+  const remainingLines = lines.slice(1).filter((line) => !/^rp\.?\s*[\d.,]+$/i.test(line));
+  const note = remainingLines.join(" ").replace(/^["“]|["”]$/g, "").trim().slice(0, 300);
+
+  return {
+    donorName,
+    amount,
+    note
+  };
+}
+
+async function handleDonationWebhookBridgeMessage(message, client) {
+  if (!message?.guild || !message.webhookId) {
+    return false;
+  }
+
+  const settings = getDonationSettings(message.guild.id);
+  if (!settings.bridgeChannelId || settings.bridgeChannelId !== message.channelId) {
+    return false;
+  }
+
+  const parsed = parseSaweriaBridgeMessage(message);
+  if (!parsed) {
+    return false;
+  }
+
+  const donorMember = await resolveWebhookDonorMember(
+    message.guild,
+    parsed.donorName,
+    parsed.note
+  );
+
+  const result = await publishDonationAnnouncement(message.guild, client, {
+    donorMember,
+    donorName: parsed.donorName,
+    amount: parsed.amount,
+    note: parsed.note,
+    source: "saweria",
+    txId: `bridge:${message.id}`
+  });
+
+  if (result.ok && settings.channelId === settings.bridgeChannelId && message.deletable) {
+    await message.delete().catch(() => null);
+  }
+
+  return Boolean(result.ok);
+}
+
 async function setDonationChannel(interaction) {
   const channel = interaction.options.getChannel("channel", true);
 
@@ -905,12 +1067,15 @@ module.exports = {
   ensureDonationWebhookSecret,
   getDonationSettings,
   handleDonationModalSubmit,
+  handleDonationWebhookBridgeMessage,
   handleQuickDonationSlash,
   handleTestDonationSlash,
   hasDonationAdminPermission,
   parseAmount,
+  parseSaweriaBridgeMessage,
   publishDonationAnnouncement,
   resolveWebhookDonorMember,
+  setDonationBridgeChannel,
   setDonationChannel,
   setDonationPingRole,
   setDonationSupportUrl,
