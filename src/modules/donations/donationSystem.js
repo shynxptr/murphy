@@ -120,7 +120,9 @@ function parseAmount(raw) {
   if (typeof raw === "number" && Number.isFinite(raw)) {
     return Math.round(raw);
   }
-  const normalized = String(raw || "").replace(/[^\d]/g, "");
+  // Hapus desimal ",00" atau ".00" di belakang (misal "Rp 50.000,00" -> "50000")
+  const withoutDecimals = String(raw || "").trim().replace(/[,.]00\b/g, "");
+  const normalized = withoutDecimals.replace(/[^\d]/g, "");
   return Number.parseInt(normalized, 10);
 }
 
@@ -638,6 +640,7 @@ function parseSaweriaBridgeMessage(message) {
         parts.push(`${f.name || ""}: ${f.value || ""}`);
       }
     }
+    if (embed.footer?.text) parts.push(embed.footer.text);
     return parts;
   });
 
@@ -649,41 +652,45 @@ function parseSaweriaBridgeMessage(message) {
 
   if (!combined) return null;
 
+  // Bersihkan markdown bold/italic agar "Donatur:" tetap terbaca walau ditulis "**Donatur:**"
+  const plain = combined.replace(/[*_`~]/g, "");
+
   // 1. Format terstruktur (Donatur: ... / Nominal: ... / Pesan: ...)
-  const structDonor = combined.match(/^(?:donatur|nama|supporter|dari)\s*:\s*(.+)$/im);
-  const structAmount = combined.match(/^(?:nominal|jumlah|amount)\s*:\s*(.+)$/im);
-  const structNote = combined.match(/^(?:pesan|catatan|message)\s*:\s*([\s\S]+)$/im);
+  const structDonor = plain.match(/^(?:donatur|nama|supporter|dari)\s*:\s*(.+)$/im);
+  const structAmount = plain.match(/^(?:nominal|jumlah|amount|donasi)\s*:\s*(.+)$/im);
+  const structNote = plain.match(/^(?:pesan|catatan|message)\s*:\s*([\s\S]+)$/im);
 
   if (structAmount) {
     const amount = parseAmount(structAmount[1]);
     if (Number.isInteger(amount) && amount > 0) {
       return {
-        donorName: (structDonor?.[1] || "Donatur Saweria").replace(/[*_`~]/g, "").trim(),
+        donorName: (structDonor?.[1] || "Donatur Saweria").trim(),
         amount,
         note: (structNote?.[1] || "").trim().slice(0, 300)
       };
     }
   }
 
-  // 2. Format bawaan Saweria Discord ("Budi baru saja memberikan Rp50.000!" / "Rp 50.000 dari Budi")
-  const rpMatch = combined.match(/Rp\.?\s*([\d.,]+)/i);
-  if (!rpMatch) return null;
+  // 2. Format Saweria Discord (dengan "Rp", "IDR", atau angka setelah "memberikan/donated/sebesar")
+  const currencyMatch = plain.match(/(?:Rp\.?|IDR)\s*([\d.,]+)/i)
+    || plain.match(/(?:memberikan|memberi|donated|gave|sebesar|mentraktir|mendukung)\s+(?:Rp\.?\s*|IDR\s*)?([\d.,]{3,})/i);
+  if (!currencyMatch) return null;
 
-  const amount = parseAmount(rpMatch[1]);
+  const amount = parseAmount(currencyMatch[1]);
   if (!Number.isInteger(amount) || amount <= 0) return null;
 
-  const lines = combined.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = plain.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const firstLine = lines[0] || "";
 
   let donorName = "";
-  const verbMatch = firstLine.match(/^(.+?)\s+(?:baru saja|just|telah|memberikan|donated|gave|mendukung|mentraktir)/i);
+  const verbMatch = firstLine.match(/^(.+?)\s+(?:baru saja|just|telah|memberikan|memberi|donated|gave|mendukung|mentraktir)/i);
   if (verbMatch) {
     donorName = verbMatch[1];
   } else {
-    const dariMatch = combined.match(/(?:dari|from)\s+([^\n!:]+)/i);
+    const dariMatch = plain.match(/(?:dari|from)\s+([^\n!:]+)/i);
     if (dariMatch) {
       donorName = dariMatch[1];
-    } else if (message.embeds?.[0]?.title && !/rp\.?\s*\d/i.test(message.embeds[0].title)) {
+    } else if (message.embeds?.[0]?.title && !/(?:rp\.?|idr)\s*\d/i.test(message.embeds[0].title)) {
       donorName = message.embeds[0].title;
     } else if (message.embeds?.[0]?.author?.name) {
       donorName = message.embeds[0].author.name;
@@ -695,7 +702,7 @@ function parseSaweriaBridgeMessage(message) {
     .replace(/^[^a-zA-Z0-9@]+/, "")
     .trim() || "Donatur Saweria";
 
-  const remainingLines = lines.slice(1).filter((line) => !/^rp\.?\s*[\d.,]+$/i.test(line));
+  const remainingLines = lines.slice(1).filter((line) => !/^(?:rp\.?|idr)?\s*[\d.,]+$/i.test(line));
   const note = remainingLines.join(" ").replace(/^["“]|["”]$/g, "").trim().slice(0, 300);
 
   return {
@@ -717,8 +724,15 @@ async function handleDonationWebhookBridgeMessage(message, client) {
 
   const parsed = parseSaweriaBridgeMessage(message);
   if (!parsed) {
+    console.warn("[DonationBridge] Webhook message received in bridge channel but could not parse amount:", {
+      channelId: message.channelId,
+      content: message.content?.slice(0, 200),
+      embedsCount: message.embeds?.length || 0
+    });
     return false;
   }
+
+  console.log(`[DonationBridge] Parsed Saweria donation: donor="${parsed.donorName}", amount=${parsed.amount}`);
 
   const donorMember = await resolveWebhookDonorMember(
     message.guild,
@@ -735,11 +749,16 @@ async function handleDonationWebhookBridgeMessage(message, client) {
     txId: `bridge:${message.id}`
   });
 
-  if (result.ok && settings.channelId === settings.bridgeChannelId && message.deletable) {
+  if (!result.ok) {
+    console.error("[DonationBridge] Failed to publish announcement:", result.reason);
+    return false;
+  }
+
+  if (settings.channelId === settings.bridgeChannelId && message.deletable) {
     await message.delete().catch(() => null);
   }
 
-  return Boolean(result.ok);
+  return true;
 }
 
 async function setDonationChannel(interaction) {
