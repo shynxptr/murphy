@@ -3,10 +3,47 @@ const path = require("node:path");
 
 const dataDirectory = path.join(__dirname, "..", "..", "data");
 const dataFile = path.join(dataDirectory, "leaderboards.json");
+const backupFile = path.join(dataDirectory, "leaderboards.json.bak");
+const tempFile = path.join(dataDirectory, "leaderboards.json.tmp");
 
 let cachedStore = null;
 let flushTimer = null;
 let isDirty = false;
+let isWritingAsync = false;
+
+function createEmptyStore() {
+  return {
+    chat: {},
+    chatByChannel: {},
+    voiceTotals: {},
+    voiceSessions: {},
+    voiceByChannel: {},
+    voicePairs: {},
+    voicePairSessions: {},
+    donators: {}
+  };
+}
+
+function normalizeParsedStore(parsed) {
+  return {
+    chat: parsed?.chat || {},
+    chatByChannel: parsed?.chatByChannel || {},
+    voiceTotals: parsed?.voiceTotals || {},
+    voiceSessions: parsed?.voiceSessions || {},
+    voiceByChannel: parsed?.voiceByChannel || {},
+    voicePairs: parsed?.voicePairs || {},
+    voicePairSessions: parsed?.voicePairSessions || {},
+    donators: parsed?.donators || {}
+  };
+}
+
+function hasAnyStoreData(store) {
+  if (!store) return false;
+  return Object.keys(store.chat || {}).length > 0
+    || Object.keys(store.voiceTotals || {}).length > 0
+    || Object.keys(store.voiceByChannel || {}).length > 0
+    || Object.keys(store.donators || {}).length > 0;
+}
 
 function ensureStore() {
   if (!fs.existsSync(dataDirectory)) {
@@ -14,17 +51,19 @@ function ensureStore() {
   }
 
   if (!fs.existsSync(dataFile)) {
-    fs.writeFileSync(dataFile, `${JSON.stringify({
-      chat: {},
-      chatByChannel: {},
-      voiceTotals: {},
-      voiceSessions: {},
-      voiceByChannel: {},
-      voicePairs: {},
-      voicePairSessions: {},
-      donators: {}
-    }, null, 2)}\n`, "utf8");
+    fs.writeFileSync(dataFile, `${JSON.stringify(createEmptyStore(), null, 2)}\n`, "utf8");
   }
+}
+
+function tryReadJsonFile(filePath) {
+  if (!fs.existsSync(filePath)) {
+    return null;
+  }
+  const raw = fs.readFileSync(filePath, "utf8");
+  if (!raw || !raw.trim()) {
+    return null;
+  }
+  return normalizeParsedStore(JSON.parse(raw));
 }
 
 function readStore() {
@@ -35,34 +74,54 @@ function readStore() {
   ensureStore();
 
   try {
-    const raw = fs.readFileSync(dataFile, "utf8");
-    const parsed = JSON.parse(raw || "{}");
-
-    cachedStore = {
-      chat: parsed.chat || {},
-      chatByChannel: parsed.chatByChannel || {},
-      voiceTotals: parsed.voiceTotals || {},
-      voiceSessions: parsed.voiceSessions || {},
-      voiceByChannel: parsed.voiceByChannel || {},
-      voicePairs: parsed.voicePairs || {},
-      voicePairSessions: parsed.voicePairSessions || {},
-      donators: parsed.donators || {}
-    };
-    return cachedStore;
+    const primary = tryReadJsonFile(dataFile);
+    if (primary) {
+      // Buat backup awal jika belum ada dan file utama berisi data
+      if (hasAnyStoreData(primary) && !fs.existsSync(backupFile)) {
+        try {
+          fs.copyFileSync(dataFile, backupFile);
+        } catch {
+          // Abaikan error backup awal
+        }
+      }
+      cachedStore = primary;
+      return cachedStore;
+    }
+    throw new Error("leaderboards.json is empty");
   } catch (error) {
-    console.error("Failed to read leaderboard store:", error);
-    cachedStore = {
-      chat: {},
-      chatByChannel: {},
-      voiceTotals: {},
-      voiceSessions: {},
-      voiceByChannel: {},
-      voicePairs: {},
-      voicePairSessions: {},
-      donators: {}
-    };
+    console.error("[LeaderboardStore] Primary file unreadable/corrupt, attempting .bak recovery:", error.message);
+    try {
+      const recovered = tryReadJsonFile(backupFile);
+      if (recovered) {
+        console.warn("[LeaderboardStore] Successfully recovered leaderboards.json from leaderboards.json.bak!");
+        cachedStore = recovered;
+        atomicWriteSync(recovered);
+        return cachedStore;
+      }
+    } catch (bakError) {
+      console.error("[LeaderboardStore] Backup recovery failed:", bakError.message);
+    }
+
+    cachedStore = createEmptyStore();
     return cachedStore;
   }
+}
+
+function atomicWriteSync(store) {
+  ensureStore();
+  const payload = `${JSON.stringify(store, null, 2)}\n`;
+  fs.writeFileSync(tempFile, payload, "utf8");
+  if (hasAnyStoreData(store) && fs.existsSync(dataFile)) {
+    try {
+      const prevStat = fs.statSync(dataFile);
+      if (prevStat.size > 20) {
+        fs.copyFileSync(dataFile, backupFile);
+      }
+    } catch {
+      // Abaikan jika gagal salin backup
+    }
+  }
+  fs.renameSync(tempFile, dataFile);
 }
 
 function flushStoreSync() {
@@ -77,38 +136,74 @@ function flushStoreSync() {
 
   isDirty = false;
   try {
-    ensureStore();
-    fs.writeFileSync(dataFile, `${JSON.stringify(cachedStore, null, 2)}\n`, "utf8");
+    atomicWriteSync(cachedStore);
   } catch (error) {
     console.error("Failed to flush leaderboard store:", error);
   }
 }
 
-function writeStore(store) {
-  cachedStore = store;
-  isDirty = true;
+async function flushStoreAsync() {
+  if (isWritingAsync || !isDirty || !cachedStore) {
+    return;
+  }
 
+  isWritingAsync = true;
+  isDirty = false;
+  try {
+    ensureStore();
+    const payload = `${JSON.stringify(cachedStore, null, 2)}\n`;
+    await fs.promises.writeFile(tempFile, payload, "utf8");
+    if (hasAnyStoreData(cachedStore) && fs.existsSync(dataFile)) {
+      try {
+        const prevStat = await fs.promises.stat(dataFile);
+        if (prevStat.size > 20) {
+          await fs.promises.copyFile(dataFile, backupFile);
+        }
+      } catch {
+        // Abaikan error backup
+      }
+    }
+    await fs.promises.rename(tempFile, dataFile);
+  } catch (error) {
+    console.error("Failed to write leaderboard store:", error);
+    isDirty = true;
+  } finally {
+    isWritingAsync = false;
+    if (isDirty) {
+      scheduleFlush();
+    }
+  }
+}
+
+function scheduleFlush() {
   if (flushTimer) {
     return;
   }
 
   flushTimer = setTimeout(() => {
     flushTimer = null;
-    if (!isDirty || !cachedStore) {
-      return;
-    }
-
-    isDirty = false;
-    const payload = `${JSON.stringify(cachedStore, null, 2)}\n`;
-    fs.promises.writeFile(dataFile, payload, "utf8").catch((error) => {
-      console.error("Failed to write leaderboard store:", error);
-      isDirty = true;
-    });
+    flushStoreAsync().catch(() => null);
   }, 2000);
+
+  if (typeof flushTimer.unref === "function") {
+    flushTimer.unref();
+  }
+}
+
+function writeStore(store) {
+  cachedStore = store;
+  isDirty = true;
+  scheduleFlush();
 }
 
 process.once("beforeExit", flushStoreSync);
 process.on("exit", flushStoreSync);
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.once(sig, () => {
+    flushStoreSync();
+    process.exit(0);
+  });
+}
 
 function buildUserKey(guildId, userId) {
   return `${guildId}:${userId}`;
