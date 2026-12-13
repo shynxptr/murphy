@@ -2,17 +2,12 @@ const { EmbedBuilder } = require("discord.js");
 const { listVoiceTotals } = require("../../services/leaderboardStore");
 
 function formatDuration(ms) {
-  const totalMinutes = Math.floor(ms / 60000);
-  const days = Math.floor(totalMinutes / (60 * 24));
-  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const totalMinutes = Math.max(0, Math.floor((Number(ms) || 0) / 60000));
+  const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
 
-  if (days > 0) {
-    return `${days}h ${hours}j`;
-  }
-
   if (hours > 0) {
-    return `${hours}j ${minutes}m`;
+    return `${new Intl.NumberFormat("id-ID").format(hours)} jam ${minutes}m`;
   }
 
   return `${minutes}m`;
