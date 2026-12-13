@@ -70,6 +70,7 @@ const {
 const { handleVoicePingButton } = require("../modules/admin/sendvoicerules");
 const { handleBoosterClaimButton } = require("../modules/community/boosterAnnounce");
 const { handleClickRoleButton } = require("../modules/click-role/slash");
+const { handleFamilyButton } = require("../modules/family/familySystem");
 
 module.exports = {
   name: "interactionCreate",
@@ -172,6 +173,10 @@ module.exports = {
       }
 
       if (await handleClickRoleButton(interaction, client)) {
+        return;
+      }
+
+      if (await handleFamilyButton(interaction, client)) {
         return;
       }
 
