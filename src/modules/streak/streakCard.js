@@ -184,21 +184,22 @@ async function createStreakNotificationCard({ leftUser, rightUser, streakCount, 
   ctx.stroke();
   ctx.restore();
 
-  // Top Pill Badge
-  const pillW = 300;
+  // Top Pill Badge (lebar otomatis mengikuti panjang teks supaya tidak keluar bingkai di Linux/Windows)
+  const pillText = "Murphy. | path of our own.  •  DAILY STREAK";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = `600 13px ${FONT_SEMIBOLD}`;
+  const pillW = Math.min(W - 120, Math.max(360, Math.ceil(ctx.measureText(pillText).width) + 56));
   const pillX = (W - pillW) / 2;
-  drawRoundedRect(ctx, pillX, 46, pillW, 30, 15);
+  drawRoundedRect(ctx, pillX, 46, pillW, 32, 16);
   ctx.fillStyle = "rgba(255, 255, 255, 0.18)";
   ctx.fill();
   ctx.strokeStyle = "rgba(255, 255, 255, 0.38)";
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
   ctx.fillStyle = "#ffffff";
-  ctx.font = `600 13px ${FONT_SEMIBOLD}`;
-  ctx.fillText("Murphy. | path of our own.  •  DAILY STREAK", W / 2, 61);
+  ctx.fillText(pillText, W / 2, 62);
 
   // Connecting luminous bridge behind avatars & flame
   const bridgeGrad = ctx.createLinearGradient(190, 185, W - 190, 185);
@@ -238,8 +239,10 @@ async function createStreakNotificationCard({ leftUser, rightUser, streakCount, 
     ctx.restore();
   }
 
-  // Score Pill
-  const countPillW = 196;
+  // Score Pill (lebar otomatis mengikuti panjang angka hari)
+  const countText = `${streakCount} HARI`;
+  ctx.font = `bold 32px ${FONT_BOLD}`;
+  const countPillW = Math.min(340, Math.max(210, Math.ceil(ctx.measureText(countText).width) + 60));
   const countPillX = (W - countPillW) / 2;
   drawRoundedRect(ctx, countPillX, 226, countPillW, 56, 16);
   ctx.fillStyle = "rgba(251, 191, 36, 0.20)";
@@ -249,8 +252,7 @@ async function createStreakNotificationCard({ leftUser, rightUser, streakCount, 
   ctx.stroke();
 
   ctx.fillStyle = "#fde047";
-  ctx.font = `bold 32px ${FONT_BOLD}`;
-  ctx.fillText(`${streakCount} HARI`, W / 2, 255);
+  ctx.fillText(countText, W / 2, 255);
 
   // Tier subtitle
   const tierLabel = tier?.label || tier?.name || (tier?.key ? tier.key.toUpperCase() : "STREAK");

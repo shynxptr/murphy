@@ -253,7 +253,11 @@ async function createMurphyCheckpointGif({
     const p1 = easeOutCubic(p * 1.8);
     ctx.save();
     ctx.globalAlpha = p1;
-    const pillW = 240;
+    const pillText = "Murphy. | path of our own.";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `600 13px ${FONT_SEMIBOLD}`;
+    const pillW = Math.max(250, Math.ceil(ctx.measureText(pillText).width) + 44);
     const pillY = 48 - (1 - p1) * 10;
     drawRoundedRect(ctx, (VW - pillW) / 2, pillY, pillW, 30, 15);
     ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
@@ -261,11 +265,8 @@ async function createMurphyCheckpointGif({
     ctx.strokeStyle = "rgba(255, 255, 255, 0.48)";
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
     ctx.fillStyle = "#ffffff";
-    ctx.font = `600 13px ${FONT_SEMIBOLD}`;
-    ctx.fillText("Murphy. | path of our own.", VW / 2, pillY + 15);
+    ctx.fillText(pillText, VW / 2, pillY + 15);
     ctx.restore();
 
     const p2 = easeOutCubic(p * 1.5);
