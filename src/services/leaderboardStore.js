@@ -426,14 +426,18 @@ function listVoicePairsForUser(guildId, userId) {
   );
 }
 
-function setDonatorAmount(guildId, userId, amount) {
+function setDonatorAmount(guildId, userId, amount, meta = {}) {
   const store = readStore();
   const donators = store.donators[guildId] || {};
+  const existing = donators[userId] || {};
 
   donators[userId] = {
+    ...existing,
     guildId,
     userId,
     amount,
+    ...(meta.displayName ? { displayName: meta.displayName } : {}),
+    ...(typeof meta.isGuest === "boolean" ? { isGuest: meta.isGuest } : {}),
     updatedAt: new Date().toISOString()
   };
 
@@ -447,16 +451,20 @@ function getDonator(guildId, userId) {
   return store.donators[guildId]?.[userId] || null;
 }
 
-function incrementDonatorAmount(guildId, userId, amount) {
+function incrementDonatorAmount(guildId, userId, amount, meta = {}) {
   const store = readStore();
   const donators = store.donators[guildId] || {};
-  const currentAmount = Number.parseInt(String(donators[userId]?.amount || 0), 10) || 0;
+  const existing = donators[userId] || {};
+  const currentAmount = Number.parseInt(String(existing.amount || 0), 10) || 0;
   const increment = Math.max(0, Number.parseInt(String(amount || 0), 10) || 0);
 
   donators[userId] = {
+    ...existing,
     guildId,
     userId,
     amount: currentAmount + increment,
+    ...(meta.displayName ? { displayName: meta.displayName } : {}),
+    ...(typeof meta.isGuest === "boolean" ? { isGuest: meta.isGuest } : {}),
     updatedAt: new Date().toISOString()
   };
 

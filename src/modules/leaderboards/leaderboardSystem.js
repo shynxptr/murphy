@@ -379,12 +379,46 @@ async function buildBoosterBoardEntries(guild) {
   });
 }
 
+function buildGuestDonatorKey(name) {
+  const slug = String(name || "donatur")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return `guest:${slug || "donatur"}`;
+}
+
+function isGuestDonatorEntry(entry) {
+  return Boolean(entry?.isGuest || String(entry?.userId || "").startsWith("guest:"));
+}
+
 async function buildDonatorBoardEntries(guild) {
   const entries = listDonators(guild.id)
+    .filter((entry) => (entry.amount || 0) > 0)
     .sort((left, right) => (right.amount || 0) - (left.amount || 0))
     .slice(0, 10);
 
   return Promise.all(entries.map(async (entry, index) => {
+    if (isGuestDonatorEntry(entry)) {
+      const guestName = String(entry.displayName || String(entry.userId).replace(/^guest:/, "") || "Donatur").trim();
+      return {
+        rank: index + 1,
+        user: {
+          id: entry.userId,
+          username: guestName,
+          globalName: guestName,
+          displayAvatarURL() {
+            return "";
+          }
+        },
+        name: guestName,
+        handle: "Saweria / Supporter",
+        primary: formatCurrency(entry.amount || 0),
+        secondary: "Akumulasi donasi"
+      };
+    }
+
     const member = await resolveMemberFromId(guild, entry.userId);
     const user = member?.user || buildFallbackUser(entry.userId);
 
@@ -773,12 +807,12 @@ function getDonatorRankInfo(guildId, userId) {
   };
 }
 
-function setDonatorValue(guildId, userId, amount) {
-  return setDonatorAmount(guildId, userId, amount);
+function setDonatorValue(guildId, userId, amount, meta = {}) {
+  return setDonatorAmount(guildId, userId, amount, meta);
 }
 
-function addDonatorValue(guildId, userId, amount) {
-  return incrementDonatorAmount(guildId, userId, amount);
+function addDonatorValue(guildId, userId, amount, meta = {}) {
+  return incrementDonatorAmount(guildId, userId, amount, meta);
 }
 
 function removeDonatorValue(guildId, userId) {
@@ -787,6 +821,7 @@ function removeDonatorValue(guildId, userId) {
 
 module.exports = {
   addDonatorValue,
+  buildGuestDonatorKey,
   DEFAULT_LEADERBOARD_SETTINGS,
   bootstrapVoiceSessions,
   getDonatorBoardUrl,

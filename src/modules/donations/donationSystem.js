@@ -13,6 +13,7 @@ const {
 const { getGuildSettings, updateGuildSettings } = require("../../services/guildConfigService");
 const {
   addDonatorValue,
+  buildGuestDonatorKey,
   getDonatorBoardUrl,
   getDonatorRankInfo,
   refreshDonatorBoardForGuild
@@ -376,14 +377,33 @@ async function resolveWebhookDonorMember(guild, donorName = "", note = "", expli
   }
 
   const members = [...guild.members.cache.values()].filter((m) => !m.user.bot);
+  const normalizeClean = (val) => String(val || "").toLowerCase().replace(/[^a-z0-9._]/g, "");
   const findByNameToken = (rawToken) => {
     const token = String(rawToken || "").trim().replace(/^@/, "").toLowerCase();
     if (!token || token.length < 2) return null;
-    return members.find((m) => (
+
+    // Exact match username / globalName / displayName
+    const exact = members.find((m) => (
       m.user.username.toLowerCase() === token
       || (m.user.globalName && m.user.globalName.toLowerCase() === token)
       || (m.displayName && m.displayName.toLowerCase() === token)
-    )) || null;
+    ));
+    if (exact) return exact;
+
+    // Clean match (abaikan simbol dekorasi nickname seperti "✦ sensen" / "| AFK | sensen") jika unik
+    const cleanToken = normalizeClean(token);
+    if (cleanToken.length >= 3) {
+      const candidates = members.filter((m) => (
+        normalizeClean(m.user.username) === cleanToken
+        || normalizeClean(m.user.globalName) === cleanToken
+        || normalizeClean(m.displayName) === cleanToken
+        || (m.displayName && m.displayName.toLowerCase().split(/[\s|•·/]+/).includes(token))
+      ));
+      if (candidates.length === 1) {
+        return candidates[0];
+      }
+    }
+    return null;
   };
 
   // 3. Pola "@username" di dalam pesan atau nama
@@ -481,6 +501,7 @@ async function publishDonationAnnouncement(guild, client, {
     ? donorMember.user.displayAvatarURL({ extension: "png", forceStatic: true, size: 256 })
     : "";
 
+  const leaderboardKey = donorMember ? donorMember.id : buildGuestDonatorKey(resolvedName);
   let rankBefore = null;
   let rankInfo = {
     amount: 0,
@@ -491,13 +512,18 @@ async function publishDonationAnnouncement(guild, client, {
   };
   let refreshedBoard = false;
 
-  if (donorMember && !isTest) {
-    rankBefore = getDonatorRankInfo(guild.id, donorMember.id);
-    addDonatorValue(guild.id, donorMember.id, amount);
-    rankInfo = getDonatorRankInfo(guild.id, donorMember.id);
+  if (!isTest) {
+    rankBefore = getDonatorRankInfo(guild.id, leaderboardKey);
+    addDonatorValue(
+      guild.id,
+      leaderboardKey,
+      amount,
+      donorMember ? { isGuest: false } : { displayName: resolvedName, isGuest: true }
+    );
+    rankInfo = getDonatorRankInfo(guild.id, leaderboardKey);
     refreshedBoard = await refreshDonatorBoardForGuild(guild, client).catch(() => false);
-  } else if (donorMember && isTest) {
-    const existing = getDonatorRankInfo(guild.id, donorMember.id);
+  } else {
+    const existing = getDonatorRankInfo(guild.id, leaderboardKey);
     rankInfo = {
       ...existing,
       amount: (existing.amount || 0) + amount,
@@ -507,22 +533,21 @@ async function publishDonationAnnouncement(guild, client, {
   }
 
   const isNewLeader = Boolean(
-    donorMember
-    && rankInfo.rank === 1
+    rankInfo.rank === 1
     && (!rankBefore || rankBefore.rank !== 1)
   );
 
   const boardUrl = getDonatorBoardUrl(guild, client);
   const cardAttachment = await createDonationCard({
     donorName: resolvedName,
-    donorHandle: resolvedHandle,
+    donorHandle: resolvedHandle || "Saweria / Supporter",
     avatarUrl,
     amount,
     totalAmount: rankInfo.amount || amount,
     rank: rankInfo.rank,
     isNewLeader,
     gapToFirst: rankInfo.gapToFirst || 0,
-    isLinkedMember: Boolean(donorMember),
+    isLinkedMember: true,
     note,
     dateLabel: formatDonationDate(date),
     source: isTest ? "test" : source
@@ -543,7 +568,7 @@ async function publishDonationAnnouncement(guild, client, {
     ? `👑 **NEW #1 TOP SPENDER!** Terima kasih ${donorDisplay} atas donasi **${formatRupiah(amount)}** untuk Murphy!`
     : `✨ Terima kasih ${donorDisplay} atas donasi **${formatRupiah(amount)}** untuk Murphy!`;
 
-  const subLine = donorMember && rankInfo.rank
+  const subLine = rankInfo.rank
     ? `Total akumulasi: **${formatRupiah(rankInfo.amount)}** • Peringkat **#${rankInfo.rank}** di Top Spender.`
     : "";
 
